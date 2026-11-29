@@ -769,14 +769,14 @@
         ? [[QUIET, "Understood, don't message the agent", 'Recorded when you press Send review; the agent gets no message (a comment is still sent).'],
           ['Understood'], ['Have questions (in the comments)'], ['Not now']]
         : [['Reviewed: fine'], ['Needs changes'], ['Not now']];
-      const shown = (v) => (choices.find(([x]) => x === v) || [v, v])[1] || v;
+      const labelOf = (v) => (choices.find(([x]) => x === v) || [v, v])[1] || v;
       reviewChoice = choices.some(([v]) => v === st.get('choice')) ? st.get('choice') : null;
       const opts = el('div', { class: 'choices' }, choices.map(([value, label, detail]) => {
         const b = el('button', { class: 'choice-btn' + (reviewChoice === value ? ' on' : ''), 'data-choice': value, onclick: () => {
           reviewChoice = reviewChoice === value ? null : value;
           st.set('choice', reviewChoice);
           [...opts.children].forEach((c) => c.classList.toggle('on', c === b && !!reviewChoice));
-          comp.querySelector('.status').textContent = reviewChoice ? `Press Send review to record "${shown(reviewChoice)}".` : '';
+          compStatus.textContent = reviewChoice ? `Press Send review to record "${labelOf(reviewChoice)}".` : '';
           quietCheck();
         } }, el('b', {}, label || value), detail ? el('span', {}, detail) : null);
         return b;
@@ -835,7 +835,8 @@
     commentBox.addEventListener('input', quietCheck);
     commentBox.addEventListener('change', quietCheck);
     quietCheck();                                  // a choice and a draft both restored from before a redraw
-    comp.querySelector('.status').before(quietWarn);
+    const compStatus = comp.querySelector('.status');   // the composer's own line, before the warning joins it
+    compStatus.before(quietWarn);
     box.replaceChildren(el('h3', {}, it.kind === 'review' ? 'Your review' : qs.length > 1 ? 'Send your answers' : 'Your answer'), ...shown, comp, sent);
     return counted;
   }
