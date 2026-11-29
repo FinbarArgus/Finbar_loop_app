@@ -143,12 +143,14 @@
   // Unsent text, kept in localStorage per box (`draft`: e.g. "item.R-0012.answer", "agent.HIGH-x.message") so a
   // redraw (a poll, coming back to the tab, leaving and reopening a view) never loses it. Cleared on a successful send.
   const DRAFT = 'loop.draft.';
+  const QUIET = 'Understood (no send)';   // the content choice `loop` records without messaging the agent
   const draftGet = (key) => (key ? safeGet(DRAFT + key) : '');
   const draftSet = (key, v) => { if (key) safeSet(DRAFT + key, v ? v : null); };
 
   // A text box that takes images (attach, paste, drop). onSend(text, images) -> Promise. draft: its draft key.
   // urgent: while the usage hold is on, show an "Urgent: deliver now" tick; onSend gets {urgent} as its third argument.
-  function composer({ placeholder, onSend, enterSends, sendLabel, extra, draft, urgent }) {
+  // empty: the status shown when Send is pressed with nothing to send.
+  function composer({ placeholder, onSend, enterSends, sendLabel, extra, draft, urgent, empty }) {
     const imgs = [];
     const tick = el('input', { type: 'checkbox', class: 'urgent' });
     const urgentRow = urgent && heldNow ? el('label', { class: 'wstate urgentrow' }, tick, 'Urgent: deliver now, despite the usage hold') : null;
@@ -182,7 +184,11 @@
     const go = async () => {
       const text = ta.value.trim();
       const ready = extra ? extra.ready() : true;
-      if (busy || (!text && !imgs.length && !(extra && extra.value()))) return;
+      if (busy) return;
+      if (!text && !imgs.length && !(extra && extra.value())) {
+        status.textContent = empty || 'Nothing to send: type a message first.';
+        return;
+      }
       if (!ready) return;
       busy = true;
       status.textContent = 'Sending…';
@@ -757,17 +763,22 @@
       counted();
       extra = { el: done, value: () => pend().length > 0, ready: () => true };
     } else if (it.kind === 'review') {
-      // "Understood (no send)" is recorded but loop-cron sends the agent nothing, unless a comment is typed too.
-      const labels = it.category === 'content'
-        ? ['Understood (no send)', 'Understood', 'Have questions (in the comments)', 'Not now']
-        : ['Reviewed: fine', 'Needs changes', 'Not now'];
-      const details = { 'Understood (no send)': 'Recorded only: the agent gets no message (a comment is still sent).' };
-      const opts = el('div', { class: 'choices' }, labels.map((label) => {
-        const b = el('button', { class: 'choice-btn', onclick: () => {
-          reviewChoice = reviewChoice === label ? null : label;
+      // The choice is kept in the item's store, so a redraw (a poll, a new version) never drops it before Send.
+      // QUIET is recorded but loop-cron sends the agent nothing, unless a comment is typed too (`loop` QUIET).
+      const choices = it.category === 'content'
+        ? [[QUIET, "Understood, don't message the agent", 'Recorded when you press Send review; the agent gets no message (a comment is still sent).'],
+          ['Understood'], ['Have questions (in the comments)'], ['Not now']]
+        : [['Reviewed: fine'], ['Needs changes'], ['Not now']];
+      const shown = (v) => (choices.find(([x]) => x === v) || [v, v])[1] || v;
+      reviewChoice = choices.some(([v]) => v === st.get('choice')) ? st.get('choice') : null;
+      const opts = el('div', { class: 'choices' }, choices.map(([value, label, detail]) => {
+        const b = el('button', { class: 'choice-btn' + (reviewChoice === value ? ' on' : ''), 'data-choice': value, onclick: () => {
+          reviewChoice = reviewChoice === value ? null : value;
+          st.set('choice', reviewChoice);
           [...opts.children].forEach((c) => c.classList.toggle('on', c === b && !!reviewChoice));
+          comp.querySelector('.status').textContent = reviewChoice ? `Press Send review to record "${shown(reviewChoice)}".` : '';
           quietCheck();
-        } }, el('b', {}, label), details[label] ? el('span', {}, details[label]) : null);
+        } }, el('b', {}, label || value), detail ? el('span', {}, detail) : null);
         return b;
       }));
       extra = { el: opts, value: () => reviewChoice, ready: () => true };
@@ -787,6 +798,8 @@
       draft: `item.${it.id}.answer`,
       sendLabel: it.kind === 'review' ? 'Send review' : prev.length ? 'Send follow-up' : qs.length > 1 ? 'Send answers' : 'Send answer',
       extra,
+      empty: it.kind === 'review' ? 'Nothing sent: choose an option above or type a comment, then press Send review.'
+        : 'Nothing sent: choose an option or type an answer first.',
       onSend: async (text, imgs) => {
         const body = { kind: 'answer', text };
         if (it.bundle) {
@@ -804,7 +817,8 @@
         }
         await send('answers', it.id, body, imgs);
         if (it.bundle) st.set('prs', {});
-        else if (it.kind !== 'review') {          // sent: the questions' drafts (notes and picks) start empty again
+        else if (it.kind === 'review') st.set('choice', null);
+        else {          // sent: the questions' drafts (notes and picks) start empty again
           qs.forEach((q, i) => { delete notes[i]; delete picks[i]; });
           st.set('notes', notes);
           st.set('picks', picks);
@@ -817,9 +831,10 @@
     });
     // "Understood (no send)" with text in the comment box: say that the text will still go to the agent.
     const commentBox = comp.querySelector('textarea');
-    quietCheck = () => { quietWarn.hidden = !(reviewChoice === 'Understood (no send)' && commentBox.value.trim()); };
+    quietCheck = () => { quietWarn.hidden = !(reviewChoice === QUIET && commentBox.value.trim()); };
     commentBox.addEventListener('input', quietCheck);
     commentBox.addEventListener('change', quietCheck);
+    quietCheck();                                  // a choice and a draft both restored from before a redraw
     comp.querySelector('.status').before(quietWarn);
     box.replaceChildren(el('h3', {}, it.kind === 'review' ? 'Your review' : qs.length > 1 ? 'Send your answers' : 'Your answer'), ...shown, comp, sent);
     return counted;
