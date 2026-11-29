@@ -381,15 +381,16 @@ def run(loop_bin, graph, shots):
                 if shots:
                     page.screenshot(path=f'{shots}/{label}-review.png', full_page=True)
 
-                # Content offers "Understood (no send)" first, with its detail; the answer records that choice.
+                # Content offers the no-send choice first, labelled as not messaging the agent and saying it needs
+                # Send review; the answer records "Understood (no send)", the value `loop` matches.
                 cid = re.findall(r'C-\d{4}', loop(loop_bin, repo, 'post', 'review', 'Routine run done', '--from', 'LOW-x',
                                                   '--importance', 'low', '--link', 'https://example.org/run2'))[-1]
                 page.goto(base + f'#/item/{cid}')
-                page.locator('.answer .choice-btn', has_text='Understood (no send)').wait_for()
+                page.locator('.answer .choice-btn[data-choice="Understood (no send)"]').wait_for()
                 quiet = page.locator('.answer .choice-btn').first
                 qt = quiet.inner_text()
-                check(page, qt.startswith('Understood (no send)') and 'no message' in qt,
-                      f'content: Understood (no send) first, with its detail {qt!r}', failures)
+                check(page, qt.startswith("Understood, don't message the agent") and 'no message' in qt
+                      and 'Send review' in qt, f'content: the no-send choice first, with its detail {qt!r}', failures)
                 # A detail request whose redraw fails: it was sent, so its box and draft are empty and it says Sent.
                 fail = {'n': 0}
                 def flaky(route):
@@ -414,10 +415,17 @@ def run(loop_bin, graph, shots):
                       and page.eval_on_selector_all('textarea', 'xs => xs.every(x => !x.value)') and not drafts,
                       f'detail request sent though its redraw failed: Sent, box and draft empty {st_} {drafts}', failures)
                 page.reload()
-                page.locator('.answer .choice-btn', has_text='Understood (no send)').wait_for()
+                page.locator('.answer .choice-btn[data-choice="Understood (no send)"]').wait_for()
                 check(page, page.locator('.answer textarea').input_value() == '', 'the sent detail text is not in the comment box', failures)
+                # Send review with nothing chosen and no comment says so, and sends nothing.
+                page.locator('.answer button.primary').click()
+                st_ = page.locator('.answer .composer .status:not(.quiet-warn)').inner_text()
+                check(page, st_.startswith('Nothing sent') and not (repo / f'answers/{cid}').exists(),
+                      f'content: Send with nothing chosen says so and sends nothing {st_!r}', failures)
                 # "Understood (no send)" with text in the comment box warns that the text will be sent.
                 quiet.click()
+                st_ = page.locator('.answer .composer .status:not(.quiet-warn)').inner_text()
+                check(page, 'Press Send review' in st_, f'content: a choice says to press Send review {st_!r}', failures)
                 warn = page.locator('.answer .quiet-warn')
                 check(page, warn.is_hidden(), 'no-send: no warning with an empty comment box', failures)
                 page.locator('.answer textarea').fill('a comment')
@@ -426,6 +434,10 @@ def run(loop_bin, graph, shots):
                     page.locator('.answer').screenshot(path=f'{shots}/{label}-no-send-warning.png')
                 page.locator('.answer textarea').fill('')
                 check(page, warn.is_hidden(), 'no-send: warning gone once the box is cleared', failures)
+                # A redraw (here a reload) between the choice and Send keeps the choice (C-0076 was lost this way).
+                page.reload()
+                quiet.wait_for()
+                check(page, 'on' in (quiet.get_attribute('class') or '').split(), 'content: the choice survives a redraw', failures)
                 if shots:
                     page.locator('.answer').screenshot(path=f'{shots}/{label}-content-no-send.png')
                 page.locator('.answer button.primary').click()
@@ -458,7 +470,7 @@ def run(loop_bin, graph, shots):
                 if shots:
                     page.locator('.figure.interactive').screenshot(path=f'{shots}/{label}-interactive.png')
                 # Answered, so the later list checks see the content they expect; the blocked call's console errors are wanted.
-                page.locator('.answer .choice-btn', has_text='Understood (no send)').click()
+                page.locator('.answer .choice-btn[data-choice="Understood (no send)"]').click()
                 page.locator('.answer button.primary').click()
                 page.wait_for_selector('.given .choice')
                 errors[:] = [x for x in errors if 'Content Security Policy' not in x]
