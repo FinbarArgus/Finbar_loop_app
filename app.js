@@ -144,6 +144,40 @@
   // redraw (a poll, coming back to the tab, leaving and reopening a view) never loses it. Cleared on a successful send.
   const DRAFT = 'loop.draft.';
   const QUIET = 'Understood (no send)';   // the content choice `loop` records without messaging the agent
+  // A collab entry's choices (`loop` COLLAB_*): Update content publishes this version to the shared page; a follow-up
+  // goes to the agent that wrote it; accepting closes the page to new entries; take-down also removes it.
+  const COLLAB = [
+    ['Update content', 'Update content', 'Publishes this version to the shared page, at the same link, within two minutes.'],
+    ['Send follow-up', 'Send follow-up', 'Your comment goes to the agent that wrote the page; the entry stays open.'],
+    ['Accept and close', 'Accept and close', 'Recipients can still read the page, but it takes no new entries.'],
+  ];
+  const COLLAB_MORE = [['Accept and take down', 'Accept and take down', 'Closes the entry and deletes the shared page: the link stops working.']];
+  const COLLAB_VIEWER = 'https://finbarargus.github.io/Finbar_loop_app/collab.html';
+  const collabLink = (c) => (c && c.page && c.key ? `${COLLAB_VIEWER}#${c.page}.${c.key}` : null);
+
+  // A collab entry's sharing state, its link and what recipients sent back.
+  function collabBox(it) {
+    const c = it.collab;
+    const link = collabLink(c);
+    const state = c.closed ? (c.take_down ? 'Taken down: the link no longer works.' : 'Closed: readable, takes no new entries.')
+      : link ? `Shared, version ${c.version || 1}${c.published ? `, published ${age(c.published)} ago` : ''}.`
+        : c.publish_requested ? 'Publishing: the link appears here within two minutes.'
+          : 'Not shared yet: choose Update content and press Send review to publish it.';
+    const status = el('span', { class: 'who' });
+    const copy = link && !c.take_down ? el('button', { class: 'ghost collab-copy', onclick: async () => {
+      try { await navigator.clipboard.writeText(link); status.textContent = ' Link copied.'; }
+      catch { status.textContent = ' Copy failed: select the link below.'; }
+    } }, 'Copy link') : null;
+    const fb = c.feedback || [];
+    return el('div', { class: 'collab-box' },
+      el('div', { class: 'brow' }, el('b', {}, 'Collab'), el('span', { class: 'who collab-state' }, ` ${state}`),
+        el('span', { class: 'grow' }), copy, status),
+      link && !c.take_down ? el('div', { class: 'collab-link' }, el('code', {}, link)) : null,
+      el('h4', {}, fb.length ? `Sent back (${fb.length})` : 'Nothing sent back yet'),
+      ...fb.map((f) => el('div', { class: 'given collab-fb' },
+        el('div', { class: 'who' }, `${f.name} · ${age(f.at)} ago`),
+        ...f.entries.map((x) => el('div', { class: 'choice' }, x.section ? el('b', {}, `${x.section}: `) : null, x.text)))));
+  }
   const draftGet = (key) => (key ? safeGet(DRAFT + key) : '');
   const draftSet = (key, v) => { if (key) safeSet(DRAFT + key, v ? v : null); };
 
@@ -369,9 +403,10 @@
       soon: ['Soon blocking', (x) => x.soon_blocking],
       'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
       ready: ['Ready', (x) => x.stage === 'ready'],
+      collab: ['Collab', (x) => !!x.collab],
       all: ['All', () => true],
     };
-    const names = tab === 'content' ? ['blocking', 'soon', 'in-progress', 'ready', 'all'] : ['blocking', 'soon', 'all'];
+    const names = tab === 'content' ? ['blocking', 'soon', 'in-progress', 'ready', 'collab', 'all'] : ['blocking', 'soon', 'all'];
     const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
     const sw = el('div', { class: 'switch' }, names.map((f) =>
       el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab); } },
@@ -747,6 +782,7 @@
           return img;
         }))));
     }
+    if (it.collab) shown.unshift(collabBox(it));
     const done = el('div', { class: 'status' });
     let counted = () => {};
     let reviewChoice = null;
@@ -765,23 +801,30 @@
     } else if (it.kind === 'review') {
       // The choice is kept in the item's store, so a redraw (a poll, a new version) never drops it before Send.
       // QUIET is recorded but loop-cron sends the agent nothing, unless a comment is typed too (`loop` QUIET).
-      const choices = it.category === 'content'
+      const choices = it.collab ? COLLAB : it.category === 'content'
         ? [[QUIET, "Understood, don't message the agent", 'Recorded when you press Send review; the agent gets no message (a comment is still sent).'],
           ['Understood'], ['Have questions (in the comments)'], ['Not now']]
         : [['Reviewed: fine'], ['Needs changes'], ['Not now']];
-      const labelOf = (v) => (choices.find(([x]) => x === v) || [v, v])[1] || v;
-      reviewChoice = choices.some(([v]) => v === st.get('choice')) ? st.get('choice') : null;
-      const opts = el('div', { class: 'choices' }, choices.map(([value, label, detail]) => {
+      const more = it.collab ? COLLAB_MORE : [];
+      const all = [...choices, ...more];
+      const labelOf = (v) => (all.find(([x]) => x === v) || [v, v])[1] || v;
+      reviewChoice = all.some(([v]) => v === st.get('choice')) ? st.get('choice') : null;
+      const btns = [];
+      const btn = ([value, label, detail]) => {
         const b = el('button', { class: 'choice-btn' + (reviewChoice === value ? ' on' : ''), 'data-choice': value, onclick: () => {
           reviewChoice = reviewChoice === value ? null : value;
           st.set('choice', reviewChoice);
-          [...opts.children].forEach((c) => c.classList.toggle('on', c === b && !!reviewChoice));
+          btns.forEach((c) => c.classList.toggle('on', c === b && !!reviewChoice));
           compStatus.textContent = reviewChoice ? `Press Send review to record "${labelOf(reviewChoice)}".` : '';
           quietCheck();
         } }, el('b', {}, label || value), detail ? el('span', {}, detail) : null);
+        btns.push(b);
         return b;
-      }));
-      extra = { el: opts, value: () => reviewChoice, ready: () => true };
+      };
+      const opts = el('div', { class: 'choices' }, choices.map(btn));
+      const moreBox = more.length ? el('details', { class: 'collab-more', open: more.some(([v]) => v === reviewChoice) ? true : null },
+        el('summary', {}, 'More'), el('div', { class: 'choices' }, more.map(btn))) : null;
+      extra = { el: moreBox ? el('div', {}, opts, moreBox) : opts, value: () => reviewChoice, ready: () => true };
     } else {
       const count = () => qs.filter((q, i) => picks[i] || (notes[i] || '').trim()).length;
       extra = { el: done, value: () => count() > 0, ready: () => true };

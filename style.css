@@ -509,3 +509,14 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 @keyframes hzz { 0% { opacity: 0; transform: translateY(0.6px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-1.6px); } }
 @media (prefers-reduced-motion: reduce) { .scene .zz text { animation: none; } }
 .permh .n { color: var(--muted); font-weight: 400; }
+
+/* Collab entries: the entry's sharing box in the app, and the shared page (collab.html) */
+.collab-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.collab-box h4 { margin: 8px 0 4px; }
+.collab-link code { word-break: break-all; font-size: 12px; }
+.collab-fb .choice { font-weight: normal; }
+.collab-more { margin-top: 6px; }
+.collab-entry, .collab-name { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: vertical; }
+.collab-send-box { margin-top: 16px; }
+.collab-send { margin-top: 8px; }

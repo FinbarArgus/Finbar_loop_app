@@ -43,10 +43,10 @@ Last 24h · 663 requests · 17 sessions
 """
 
 
-def loop(loop_bin, repo, *args):
+def loop(loop_bin, repo, *args, **extra):
     env = dict(os.environ, LOOP_REPO=str(repo), LOOP_NO_GIT='1', LOOP_JOBS_DIR=str(repo / 'nojobs'),
                LOOP_QUEUE=str(repo / 'noqueue.json'), LOOP_PROJECTS_DIR=str(repo / 'noprojects'),
-               LOOP_FAKE_USAGE=USAGE)
+               LOOP_FAKE_USAGE=USAGE, **extra)
     r = subprocess.run([sys.executable, str(loop_bin), *args], env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
@@ -258,6 +258,133 @@ def check_file_links(browser, base, repo, vp, label, failures):
                   f'{label} PDF link (installed app): the second tap shares it', failures)
         check(page, not errors, f'{label} PDF link ({mode}): no page errors {errors}', failures)
         ctx.close()
+
+
+RELAY = 'https://relay.test.workers.dev'
+
+
+def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
+    """A collab entry: the Content tab's Collab filter; its choices (take-down under More); Update content publishes it
+    (`loop collab-sync`); the link opens the shared page (collab.html), which decrypts it and sends entries back through
+    the relay; the feedback shows on the entry; Accept and close leaves the shared page read-only."""
+    remote = tmp / 'remote'
+    env = {'LOOP_COLLAB_REMOTE': str(remote), 'LOOP_COLLAB_RELAY': RELAY}
+    spec = {'title': 'Lecture 3 notes', 'page': 'content', 'blocks': [
+        {'type': 'text', 'md': 'Read before Friday: $E = mc^2$.'},
+        {'type': 'section', 'title': 'Part 1', 'blocks': [{'type': 'figure', 'src': 'fig.png', 'caption': 'Error'}]},
+        {'type': 'section', 'title': 'Part 2', 'blocks': [{'type': 'text', 'md': 'More.'}]}]}
+    (tmp / 'collab.json').write_text(json.dumps(spec))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-a', '--importance', 'med', '--collab',
+               '--spec', str(tmp / 'collab.json'), '--figure', str(tmp / 'fig.png'))
+    item = lambda: json.loads((repo / 'items' / cid / 'item.json').read_text())
+    page.goto(base + '#/list/content')
+    page.reload()
+    page.locator('.switch button', has_text='Collab').click()
+    page.wait_for_selector('.switch button.on >> text=Collab')
+    ids = page.locator('.cards .card .id').all_inner_texts()
+    check(page, ids == [cid], f'Content: the Collab filter shows only collab entries {ids}', failures)
+
+    page.goto(base + f'#/item/{cid}')
+    page.wait_for_selector('.collab-box')
+    choices = page.locator('.answer .choice-btn').evaluate_all('(bs) => bs.filter((b) => !b.closest(".collab-more")).map((b) => b.dataset.choice)')
+    more = page.locator('.collab-more .choice-btn').evaluate_all('(bs) => bs.map((b) => b.dataset.choice)')
+    check(page, choices == ['Update content', 'Send follow-up', 'Accept and close'] and more == ['Accept and take down']
+          and not page.locator('.collab-more').evaluate('(d) => d.open'),
+          f'Collab entry: Update content, Send follow-up, Accept and close; take-down under More {choices} {more}', failures)
+    check(page, 'Not shared yet' in page.locator('.collab-state').inner_text() and page.locator('.collab-copy').count() == 0,
+          'Collab entry: not shared yet, no link to copy', failures)
+    page.locator('.choice-btn[data-choice="Update content"]').click()
+    page.locator('.answer button.primary').click()
+    page.wait_for_selector('.given')
+    ans = [json.loads(f.read_text()) for f in sorted((repo / 'answers' / cid).glob('*.json'))]
+    check(page, ans and ans[-1].get('choice') == 'Update content', 'Collab entry: Update content is sent as the choice', failures)
+    loop(loop_bin, repo, 'pull')
+    out = loop(loop_bin, repo, 'collab-sync', **env)
+    c = item()['collab']
+    link = f"https://finbarargus.github.io/Finbar_loop_app/collab.html#{c.get('page')}.{c.get('key')}"
+    page.reload()
+    page.wait_for_selector('.collab-copy')
+    check(page, 'published' in out and page.locator('.collab-link code').inner_text() == link
+          and 'Shared, version 1' in page.locator('.collab-state').inner_text(),
+          f'Collab entry: published, its link shown with Copy link {out!r}', failures)
+
+    # The shared page, served from the published files; the relay writes to the inbox as the Worker does.
+    pub = remote / 'Finbar_loop_app'
+    sent = []
+
+    def pages(route):
+        rel = urlparse(route.request.url).path.lstrip('/')
+        f = pub / rel
+        return route.fulfill(status=200, body=f.read_bytes()) if f.is_file() else route.fulfill(status=404, body='')
+
+    def relay(route):
+        cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type'}
+        if route.request.method == 'OPTIONS':
+            return route.fulfill(status=204, headers=cors)
+        body = json.loads(route.request.post_data)
+        sent.append(body)
+        f = remote / 'loop-collab-inbox' / 'feedback' / body['page'] / f'{len(sent)}.json'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(body))
+        return route.fulfill(status=200, content_type='application/json', headers=cors, body='{"ok": true}')
+    v = ctx.new_page()
+    verr = []
+    v.on('console', lambda m: verr.append(m.text) if m.type == 'error' else None)
+    v.on('pageerror', lambda e: verr.append(str(e)))
+    v.route('**/collab/*/*', pages)
+    v.route(RELAY + '/**', relay)
+    viewer = base.replace('index.html', 'collab.html') + link.split('collab.html', 1)[1]
+    v.goto(viewer)
+    v.wait_for_selector('.collab-send')
+    check(v, v.locator('h2').inner_text() == 'Lecture 3 notes' and v.locator('.katex').count() > 0
+          and v.locator('img').first.get_attribute('src').startswith('blob:'),
+          'Shared page: decrypted in the browser, with maths and its figure', failures)
+    boxes = v.locator('textarea.collab-entry').evaluate_all('(ts) => ts.map((t) => t.dataset.section)')
+    check(v, boxes == ['Part 1', 'Part 2', ''], f'Shared page: an entry box per section and one for anything else {boxes}', failures)
+    v.locator('.collab-send').click()
+    check(v, 'Nothing to send' in v.locator('.collab-send-box .status').inner_text() and not sent,
+          'Shared page: an empty Send back sends nothing', failures)
+    v.locator('details.section', has_text='Part 1').locator('summary').click()
+    v.locator('textarea[data-section="Part 1"]').fill('Typo in the caption.')
+    v.locator('.collab-name').fill('Sam')
+    check(v, v.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Shared page: no sideways scroll', failures)
+    if shots:
+        v.screenshot(path=f'{shots}/{label}-collab-page.png', full_page=True)
+    v.locator('.collab-send').click()
+    v.wait_for_selector('.collab-send-box .status >> text=Sent back')
+    check(v, sent == [{'page': c['page'], 'name': 'Sam', 'entries': [{'section': 'Part 1', 'text': 'Typo in the caption.'}]}]
+          and v.locator('textarea[data-section="Part 1"]').input_value() == '',
+          f'Shared page: Send back posts the entries to the relay {sent}', failures)
+    loop(loop_bin, repo, 'collab-sync', **env)
+    page.reload()
+    page.wait_for_selector('.collab-fb')
+    fb = page.locator('.collab-box').inner_text()
+    check(page, 'Sent back (1)' in fb and 'Sam' in fb and 'Typo in the caption.' in fb,
+          'Collab entry: what recipients sent back is shown on it', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-collab-entry.png', full_page=True)
+
+    v.goto(viewer.rsplit('.', 1)[0] + '.' + 'A' * 43)
+    v.reload()                                         # only the #fragment changed
+    v.wait_for_selector('.empty >> text=does not open')
+    check(v, v.locator('.collab-send').count() == 0, 'Shared page: a wrong key opens nothing', failures)
+
+    page.locator('.choice-btn[data-choice="Accept and close"]').click()
+    page.locator('.answer button.primary').click()
+    page.wait_for_function(f"document.querySelectorAll('.given').length >= 2")
+    loop(loop_bin, repo, 'pull')
+    loop(loop_bin, repo, 'collab-sync', **env)
+    v.goto(viewer)
+    v.reload()
+    v.wait_for_selector('.callout >> text=closed')
+    check(v, v.locator('textarea').count() == 0 and v.locator('.collab-send').count() == 0,
+          'Shared page: closed after Accept and close, read-only', failures)
+    check(v, not verr, f'Shared page: no console errors {verr}', failures)
+    page.reload()
+    page.wait_for_selector('.collab-state')
+    check(page, 'Closed' in page.locator('.collab-state').inner_text() and item()['status'] == 'answered',
+          'Collab entry: answered and shown closed', failures)
+    v.close()
 
 
 def run(loop_bin, graph, shots):
@@ -538,7 +665,7 @@ def run(loop_bin, graph, shots):
                 page.goto(base + '#/list/content')
                 page.wait_for_selector('.switch button >> text=In progress')
                 labels = page.locator('.switch button').all_inner_texts()
-                check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'All'],
+                check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'Collab', 'All'],
                       f'content filters {labels}', failures)
                 page.locator('.switch button', has_text='In progress').click()
                 page.wait_for_selector('.switch button.on >> text=In progress')
@@ -1764,6 +1891,7 @@ def run(loop_bin, graph, shots):
                 loop(loop_bin, repo, 'pull')
                 check(page, json.loads((repo / 'items' / qid / 'item.json').read_text())['status'] == 'answered',
                       'answer from the general box counts as answered', failures)
+                check_collab(page, ctx, base, loop_bin, repo, tmp_l, label, shots, failures)
                 check(page, not errors, f'no console errors {errors}', failures)
                 ctx.close()
                 check_file_links(browser, base, repo, vp, label, failures)
