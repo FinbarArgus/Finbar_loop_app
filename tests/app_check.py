@@ -1344,8 +1344,8 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector(f'.cards .card >> text={bid}')
                 ids = page.locator('.cards .card .id').all_inner_texts()
                 chips = {c.locator('.id').inner_text(): c.locator('.badge.kind').all_inner_texts() for c in page.locator('.cards .card').all()}
-                check(page, 'C-0001' in ids and chips.get(bid) == ['content', 'PR'] and chips.get('C-0001') == [],
-                      f'Review: one list of C- and R- entries with content / PR chips {chips}', failures)
+                check(page, 'C-0001' in ids and chips.get(bid) == ['content', 'PR'] and chips.get('C-0001') == [] and narrow(),
+                      f'Review: one list of C- and R- entries with content / PR chips, no sideways scroll {chips}', failures)
                 if shots:
                     page.screenshot(path=f'{shots}/{label}-review-tab.png', full_page=True)
                 page.locator('.switch button', has_text='PRs').click()

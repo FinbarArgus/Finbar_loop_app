@@ -420,7 +420,7 @@
     };
     const names = tab === 'review' ? ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] : ['blocking', 'soon', 'all'];
     const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
-    const sw = el('div', { class: 'switch' }, names.map((f) =>
+    const sw = el('div', { class: 'switch wrap' }, names.map((f) =>
       el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab); } },
         `${FILTERS[f][0]} (${groups[tab].filter(FILTERS[f][1]).length})`)));
     const shown = groups[tab].filter(FILTERS[filter][1]);

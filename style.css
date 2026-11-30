@@ -353,7 +353,7 @@ li.step, .sbody, details.section, aside.callout, .stepsblock, ol.steps { min-wid
 .newentry label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .newentry input, .newentry select, .newentry textarea { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .colsel { width: 100%; }
-.switch.wrap { flex-wrap: wrap; border-radius: 12px; }
+.switch.wrap { flex-wrap: wrap; border-radius: 12px; background: var(--panel); }
 .deadlines .dline { display: block; text-decoration: none; color: var(--ink); padding: 6px 8px; border-radius: 6px; margin: 4px 0; background: var(--soft); border-left: 3px solid var(--line); }
 .deadlines .dline.over { border-left-color: var(--high); } .deadlines .dline.over b { color: var(--high); }
 .deadlines .dline.soon { border-left-color: var(--ask); }
