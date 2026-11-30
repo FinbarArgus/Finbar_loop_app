@@ -13,7 +13,10 @@ This repository holds code only. The items, figures and answers are in the priva
    the home screen.
 2. Sign in (⚙). Use a fine-grained personal access token that can reach only the data repository,
    with **Contents: read and write** and nothing else. Give the repository as `owner/name`.
-3. The board has four tabs: Blocking, Questions, To review and Answered. Each item has:
+3. The board has two tabs, Questions and Review, each split into **Now** (opens first) and **Later**.
+   **Later** on an item's card or page sets it aside (it writes `labels/<id>/<time>-later.json`; **Move to
+   Now** writes `-now.json`, and the newest file wins). The Later tab shows in red how many of its items
+   still block an agent. Each item has:
    - its content: text with maths, figures, file excerpts, a provenance schematic, a quiz, a checklist;
    - **More detail**: ask what you want to know before answering. Enter sends, and you can paste,
      drop or attach images. The agent's reply (text, figures) appears under your request; the page

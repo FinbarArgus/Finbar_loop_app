@@ -429,6 +429,46 @@ def run(loop_bin, graph, shots):
                 if shots:
                     page.screenshot(path=f'{shots}/{label}-board.png', full_page=True)
 
+                # Now / Later (T-0280): Later on a card moves it to the Later half; the ledger reads the label.
+                halves = lambda: page.locator('.halves a').all_inner_texts()
+
+                def wait_halves(want, timeout=10):
+                    end = time.time() + timeout
+                    while halves() != want and time.time() < end:
+                        page.wait_for_timeout(200)
+                    return halves()
+                check(page, halves() == ['Now3', 'Later0'] and page.locator('.halves a.on').inner_text() == 'Now3',
+                      f'Now / Later row, Now open first {halves()}', failures)
+                page.locator('.card', has_text='A low one').locator('.laterbtn').click()
+                got = wait_halves(['Now2', 'Later1'])
+                lab = sorted((repo / 'labels/Q-0002').glob('*-later.json'))
+                check(page, got == ['Now2', 'Later1'] and lab and json.loads(lab[-1].read_text())['later'] is True,
+                      f'Later on a card: label written, counts move {got}', failures)
+                check(page, 'LATER A low one' in loop(loop_bin, repo, 'list'), 'loop list prints LATER', failures)
+                # A blocking item set aside from its page: Later's red count says it still blocks.
+                page.goto(base + '#/item/Q-0001')
+                page.locator('.item-head .laterbtn', has_text='Later').click()
+                page.wait_for_selector('.item-head .laterbtn.on >> text=Move to Now')
+                check(page, page.locator('.navrow .back').inner_text() == '← Questions', 'its page goes back to the list it came from', failures)
+                page.goto(base + '#/list/question/later')
+                page.wait_for_selector('.halves a.on >> text=Later')
+                check(page, halves() == ['Now1', 'Later21'] and page.locator('.halves .nb').inner_text() == '1'
+                      and page.locator('.card').count() == 2, f'Later tab: both items, red blocking count {halves()}', failures)
+                check(page, narrow(), 'Later tab: no sideways scroll', failures)
+                if shots:
+                    page.screenshot(path=f'{shots}/{label}-later.png', full_page=True)
+                    page.goto(base + '#/list/question')
+                    page.wait_for_selector('.halves a.on >> text=Now')
+                    page.screenshot(path=f'{shots}/{label}-now.png', full_page=True)
+                    page.goto(base + '#/list/question/later')
+                    page.wait_for_selector('.halves a.on >> text=Later')
+                page.locator('.card', has_text='Which step size').locator('.laterbtn').click()
+                got = wait_halves(['Now2', 'Later1'])
+                check(page, got == ['Now2', 'Later1'] and page.locator('.card').count() == 1,
+                      f'Move to Now takes it out of Later {got}', failures)
+                page.locator('.card', has_text='A low one').locator('.laterbtn').click()      # back as it was
+                check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again', failures)
+
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
                 page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")
@@ -660,7 +700,7 @@ def run(loop_bin, graph, shots):
                 except Exception:
                     pass
                 check(page, 'Questions history (2)' in page.locator('details.history > summary').inner_text(),
-                      'answered questions move to the Questions history', failures)
+                      f'answered questions move to the Questions history {page.locator("details.history > summary").inner_text()!r} {page.url.split("#")[-1]}', failures)
                 check(page, page.locator('.tabs a').count() == 3, 'three tabs (Permission, Questions, Review), history below', failures)
                 page.goto(base + '#/list/content')            # an old link lands on Review
                 page.wait_for_selector('.switch button >> text=In progress')
