@@ -387,6 +387,84 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
     v.close()
 
 
+def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-0304: what Finbar sends on an item moves it from Now to Sending at once, with what he sent, when and the session
+    it waits on; it no longer counts as blocking. A response (a detail added, a new version) moves it back to Now;
+    closing it takes it out of Sending for good. The ledger agrees (index `sending`, `loop sweep`)."""
+    (tmp / 'sending').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'sending', None)
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    halves = lambda: page.locator('.halves a').all_inner_texts()
+    blocking = lambda: page.locator('.tabs a', has_text='Questions').locator('.nb').all_inner_texts()
+
+    def show(half, want):                 # the half's own row, then poll until the counts settle
+        page.goto(base + '#/list/question' + (f'/{half}' if half != 'now' else ''))
+        page.evaluate('window.LoopApp.route()')
+        page.wait_for_selector(f'.halves a.on >> text={half.capitalize()}')
+        end = time.time() + 10
+        while halves() != want and time.time() < end:
+            page.wait_for_timeout(200)
+        return halves()
+
+    def ask(qid, text):                   # a detail request from the item page (Enter sends)
+        page.goto(base + f'#/item/{qid}')
+        page.evaluate('window.LoopApp.route()')
+        page.wait_for_selector(f'.item-head .id >> text={qid}')
+        box = page.locator('details.detail').last
+        box.locator('textarea').fill(text)
+        box.locator('textarea').press('Enter')
+        page.wait_for_selector('.exchange .who.pending')
+
+    got = show('now', ['Now3', 'Sending0', 'Later0'])
+    check(page, got == ['Now3', 'Sending0', 'Later0'] and blocking() == ['1'],
+          f'Sending: Now / Sending / Later row, the blocking question counted {got} {blocking()}', failures)
+    t0 = time.time()
+    ask('Q-0001', 'Which runs failed?')
+    check(page, page.locator('.item-head .badge.sending', has_text='waiting on HIGH-session-a').count() == 1,
+          'Sending: the item page says it waits on its session', failures)
+    got = show('now', ['Now2', 'Sending1', 'Later0'])
+    check(page, got == ['Now2', 'Sending1', 'Later0'] and blocking() == [] and page.locator('.card[data-id="Q-0001"]').count() == 0,
+          f'Sending: a detail request moves the item out of Now at once, and it stops counting as blocking {got} {blocking()}', failures)
+    show('sending', ['Now2', 'Sending1', 'Later0'])
+    card = page.locator('.card[data-id="Q-0001"]')
+    page.wait_for_selector('.card .sentline >> text=You sent')
+    line = card.locator('.sentline').inner_text()
+    check(page, 'You sent a detail request: “Which runs failed?”' in line and 'waiting on HIGH-session-a' in line
+          and card.locator('.badge.block').count() == 0 and card.locator('.laterbtn').count() == 0
+          and page.locator('.halves .nb').count() == 0,
+          f'Sending card: what was sent, when, who it waits on; no blocking badge ({line!r})', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Sending tab: no sideways scroll', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-sending.png', full_page=True)
+    loop(loop_bin, repo, 'pull')
+    row = {r['id']: r for r in json.loads((repo / 'index.json').read_text())['items']}['Q-0001']
+    check(page, row['sending'] and not row['blocking_now'] and 'sending: 1 (waiting on their sessions)' in loop(loop_bin, repo, 'sweep'),
+          'Sending: the ledger agrees (index, loop sweep)', failures)
+
+    while time.time() - t0 < 1.2:          # the response comes after the send, to the second
+        time.sleep(0.1)
+    loop(loop_bin, repo, 'add-detail', 'Q-0001', '--text', 'Runs 3 and 7.')
+    got = show('now', ['Now3', 'Sending0', 'Later0'])
+    check(page, got == ['Now3', 'Sending0', 'Later0'] and blocking() == ['1'] and page.locator('.card[data-id="Q-0001"]').count() == 1,
+          f'Sending: the response moves it back to Now, blocking again {got} {blocking()}', failures)
+
+    ask('Q-0002', 'Is this still needed?')
+    got = show('sending', ['Now2', 'Sending1', 'Later0'])
+    check(page, got == ['Now2', 'Sending1', 'Later0'] and page.locator('.card[data-id="Q-0002"]').count() == 1,
+          f'Sending: a second item sent on {got}', failures)
+    loop(loop_bin, repo, 'close', 'Q-0002', '--reason', 'not needed')
+    got = show('sending', ['Now2', 'Sending0', 'Later0'])
+    check(page, got == ['Now2', 'Sending0', 'Later0'] and page.locator('.card').count() == 0,
+          f'Sending: closing it takes it out for good {got}', failures)
+    check(page, not errors, f'Sending: no page errors {errors}', failures)
+    ctx.close()
+
+
 def run(loop_bin, graph, shots):
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as t:
@@ -437,12 +515,12 @@ def run(loop_bin, graph, shots):
                     while halves() != want and time.time() < end:
                         page.wait_for_timeout(200)
                     return halves()
-                check(page, halves() == ['Now3', 'Later0'] and page.locator('.halves a.on').inner_text() == 'Now3',
+                check(page, halves() == ['Now3', 'Sending0', 'Later0'] and page.locator('.halves a.on').inner_text() == 'Now3',
                       f'Now / Later row, Now open first {halves()}', failures)
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()
-                got = wait_halves(['Now2', 'Later1'])
+                got = wait_halves(['Now2', 'Sending0', 'Later1'])
                 lab = sorted((repo / 'labels/Q-0002').glob('*-later.json'))
-                check(page, got == ['Now2', 'Later1'] and lab and json.loads(lab[-1].read_text())['later'] is True,
+                check(page, got == ['Now2', 'Sending0', 'Later1'] and lab and json.loads(lab[-1].read_text())['later'] is True,
                       f'Later on a card: label written, counts move {got}', failures)
                 check(page, 'LATER A low one' in loop(loop_bin, repo, 'list'), 'loop list prints LATER', failures)
                 # A blocking item set aside from its page: Later's red count says it still blocks.
@@ -452,7 +530,7 @@ def run(loop_bin, graph, shots):
                 check(page, page.locator('.item-head .navrow .back').inner_text() == '← Questions', 'its page goes back to the list it came from', failures)
                 page.goto(base + '#/list/question/later')
                 page.wait_for_selector('.halves a.on >> text=Later')
-                check(page, halves() == ['Now1', 'Later21'] and page.locator('.halves .nb').inner_text() == '1'
+                check(page, halves() == ['Now1', 'Sending0', 'Later21'] and page.locator('.halves .nb').inner_text() == '1'
                       and page.locator('.card').count() == 2, f'Later tab: both items, red blocking count {halves()}', failures)
                 check(page, narrow(), 'Later tab: no sideways scroll', failures)
                 if shots:
@@ -463,11 +541,11 @@ def run(loop_bin, graph, shots):
                     page.goto(base + '#/list/question/later')
                     page.wait_for_selector('.halves a.on >> text=Later')
                 page.locator('.card', has_text='Which step size').locator('.laterbtn').click()
-                got = wait_halves(['Now2', 'Later1'])
-                check(page, got == ['Now2', 'Later1'] and page.locator('.card').count() == 1,
+                got = wait_halves(['Now2', 'Sending0', 'Later1'])
+                check(page, got == ['Now2', 'Sending0', 'Later1'] and page.locator('.card').count() == 1,
                       f'Move to Now takes it out of Later {got}', failures)
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()      # back as it was
-                check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again', failures)
+                check(page, wait_halves(['Now3', 'Sending0', 'Later0']) == ['Now3', 'Sending0', 'Later0'], 'Later tab empty again', failures)
 
                 # T-0284: the item moves at once while the save is still on its way; a failed save moves it back.
                 page.goto(base + '#/list/question')
@@ -489,23 +567,23 @@ def run(loop_bin, graph, shots):
                 page.wait_for_timeout(250)
                 check(page, style()[1:] == hover[1:], 'Later button: same highlight on keyboard focus', failures)
                 btn.click()
-                got = wait_halves(['Now2', 'Later1'], timeout=1)
-                check(page, got == ['Now2', 'Later1'] and len(held) == 1 and len(list((repo / 'labels/Q-0002').glob('*.json'))) == 2,
+                got = wait_halves(['Now2', 'Sending0', 'Later1'], timeout=1)
+                check(page, got == ['Now2', 'Sending0', 'Later1'] and len(held) == 1 and len(list((repo / 'labels/Q-0002').glob('*.json'))) == 2,
                       f'Later moves the item before the save returns {got}', failures)
                 fake(held.pop())
                 check(page, len(list((repo / 'labels/Q-0002').glob('*-later.json'))) == 2, 'the held save then lands', failures)
                 page.goto(base + '#/list/question/later')
                 page.wait_for_selector('.halves a.on >> text=Later')
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()
-                got = wait_halves(['Now3', 'Later0'], timeout=1)
+                got = wait_halves(['Now3', 'Sending0', 'Later0'], timeout=1)
                 held.pop().fulfill(status=500, body='{}')
-                back = wait_halves(['Now2', 'Later1'])
-                check(page, got == ['Now3', 'Later0'] and back == ['Now2', 'Later1'] and page.locator('.card', has_text='A low one').count() == 1
+                back = wait_halves(['Now2', 'Sending0', 'Later1'])
+                check(page, got == ['Now3', 'Sending0', 'Later0'] and back == ['Now2', 'Sending0', 'Later1'] and page.locator('.card', has_text='A low one').count() == 1
                       and 'Not saved: Q-0002 is back in Later' in page.locator('.notice').inner_text(),
                       f'a failed save moves it back and says so {got} -> {back}', failures)
                 page.unroute('**/contents/labels/**')
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()
-                check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again after the retry', failures)
+                check(page, wait_halves(['Now3', 'Sending0', 'Later0']) == ['Now3', 'Sending0', 'Later0'], 'Later tab empty again after the retry', failures)
 
                 # T-0288: the Later / Move to Now button sits at the bottom right of every card kind (a blocking question
                 # whose long holds-up line wraps, a batch, a PR, work in progress), in Now and in Later.
@@ -606,11 +684,11 @@ def run(loop_bin, graph, shots):
                           'phone: press, hold and drag opens the window', failures)
                     page.locator('.pairbox button', has_text='Cancel').click()
                 page.locator('.card[data-id="Q-0002"] .laterbtn').click()          # the Later button still works
-                check(page, wait_halves(['Now2', 'Later1']) == ['Now2', 'Later1'], 'Later button still moves a card beside the drag', failures)
+                check(page, wait_halves(['Now2', 'Sending0', 'Later1']) == ['Now2', 'Sending0', 'Later1'], 'Later button still moves a card beside the drag', failures)
                 page.locator('.card[data-id="Q-0003"]').wait_for()
                 open_half('#/list/question/later')
                 page.locator('.card[data-id="Q-0002"] .laterbtn').click()
-                wait_halves(['Now3', 'Later0'])
+                wait_halves(['Now3', 'Sending0', 'Later0'])
 
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
@@ -2124,6 +2202,7 @@ def run(loop_bin, graph, shots):
                 check(page, not errors, f'no console errors {errors}', failures)
                 ctx.close()
                 check_file_links(browser, base, repo, vp, label, failures)
+                check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
             page = ctx.new_page()
