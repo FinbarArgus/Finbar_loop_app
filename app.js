@@ -444,11 +444,10 @@
     list.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
   }
 
-  // The window for a pair: names both entries, offers the three choices and a note, and sends it to LOOP.
+  // The window for a pair: names both entries, offers the two choices (Finbar, C-0098) and a note, and sends it to LOOP.
   const PAIR_CHOICES = [
-    ['combine', 'Combine into one', () => 'The agents merge them into one entry.'],
-    ['related', 'Related', (a, b) => `Link them: ${a.id} shows "related: ${b.id}" and ${b.id} "related: ${a.id}".`],
-    ['first', 'Do this one first', (a, b) => `${a.id} gets done before ${b.id}.`]];
+    ['one', 'Investigate if they could be one review', () => 'The agents check whether the two belong in one entry, and combine them if so.'],
+    ['consistency', 'Check consistency and update each', () => 'The agents compare the two and update each one that is out of step.']];
   function pairDialog(a, b) {
     if (!a || !b || a.id === b.id) return;
     let choice = null;
@@ -509,7 +508,6 @@
         isPermission(it) ? el('span', { class: 'badge perm' }, 'permission') : null,
         it.requests_open ? el('span', { class: 'badge wait' }, 'detail requested') : null,
         it.n_details ? el('span', { class: 'badge' }, `${it.n_details} detail`) : null,
-        ...(it.related || []).map((r) => el('span', { class: 'badge related' }, `related: ${r}`)),
         sent && !partial ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
@@ -798,8 +796,6 @@
       el('h2', { html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), `From ${it.from.name}`, it.source === 'harvested' ? ' (found by the sweep)' : ''),
       it.holds_up ? el('div', { class: 'holds' }, `Holds up: ${it.holds_up}`) : null,
-      (it.related || []).length ? el('div', { class: 'links related' }, 'Related: ',
-        ...it.related.map((r) => el('a', { href: `#/item/${r}` }, r))) : null,
       it.links && it.links.length ? el('div', { class: 'links' }, it.links.map((u) => el('a', { href: u, target: '_blank', rel: 'noopener' }, u.replace(/^https?:\/\//, '')))) : null);
     const body = el('div', { class: 'blocks' });
     window.LoopRender.blocks(body, it.blocks, ctx);

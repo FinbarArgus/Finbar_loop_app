@@ -564,11 +564,12 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.pairmodal')
                 box_text = page.locator('.pairbox').inner_text()
                 check(page, lit == 'Q-0003' and 'Q-0002' in box_text and 'A low one' in box_text and 'Q-0003' in box_text
-                      and 'Two set-up choices' in box_text and page.locator('.pairbox .choice-btn').count() == 3,
-                      f'drag onto a card: target lit ({lit}), the window names both entries and offers three choices', failures)
+                      and 'Two set-up choices' in box_text and [t.split('\n')[0] for t in page.locator('.pairbox .choice-btn').all_inner_texts()]
+                      == ['Investigate if they could be one review', 'Check consistency and update each'],
+                      f'drag onto a card: target lit ({lit}), the window names both entries and offers the two choices', failures)
                 check(page, narrow(), 'pair window: no sideways scroll', failures)
                 if shots:
-                    page.locator('.pairbox .choice-btn[data-choice="related"]').click()
+                    page.locator('.pairbox .choice-btn[data-choice="one"]').click()
                     page.locator('.pairbox textarea').fill('Same run: answer them together.')
                     page.screenshot(path=f'{shots}/{label}-pair.png')
                 page.locator('.pairbox button', has_text='Cancel').click()
@@ -579,19 +580,15 @@ def run(loop_bin, graph, shots):
                 check(page, page.locator('.pairmodal').count() == 0 and page.url.endswith('#/list/question'),
                       'a drop on itself does nothing', failures)
                 mouse_drag('Q-0002', 'Q-0003')
-                page.locator('.pairbox .choice-btn[data-choice="related"]').click()
+                page.locator('.pairbox .choice-btn[data-choice="consistency"]').click()
                 page.locator('.pairbox textarea').fill('Same run: answer them together.')
                 page.locator('.pairbox button.primary').click()
                 page.wait_for_selector('.notice.ok')
                 sent = json.loads(pairs()[-1].read_text()) if pairs() else {}
                 check(page, page.locator('.pairmodal').count() == 0 and 'Sent to LOOP: Q-0002 + Q-0003' in page.locator('.notice.ok').inner_text()
-                      and (sent.get('a'), sent.get('b'), sent.get('choice'), sent.get('text')) == ('Q-0002', 'Q-0003', 'related', 'Same run: answer them together.'),
+                      and (sent.get('a'), sent.get('b'), sent.get('choice'), sent.get('text')) == ('Q-0002', 'Q-0003', 'consistency', 'Same run: answer them together.'),
                       f'Send writes the pair request and says so {sent}', failures)
                 check(page, 'pair Q-0002+Q-0003' in loop(loop_bin, repo, 'pull'), 'loop pull picks the pair request up', failures)
-                page.evaluate('window.LoopApp.route()')                # redraw from the pulled ledger (same URL: goto would not)
-                page.wait_for_selector('.card[data-id="Q-0002"] .badge.related')
-                rel = page.locator('.card[data-id="Q-0002"] .badge.related').all_inner_texts() + page.locator('.card[data-id="Q-0003"] .badge.related').all_inner_texts()
-                check(page, rel == ['related: Q-0003', 'related: Q-0002'], f'related pair: each card names the other {rel}', failures)
                 if label == 'phone':                               # a press held still, then a drag
                     (ax, ay), (bx, by) = center('Q-0001'), center('Q-0003')
                     touch = ('([kind, x, y]) => { const t = window.__tt || document.elementFromPoint(x, y); window.__tt = t;'

@@ -548,8 +548,6 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .card.droptarget { outline: 2px solid var(--accent); outline-offset: 2px; background: var(--soft); }
 .dragghost { position: fixed; z-index: 40; pointer-events: none; opacity: .9; margin: 0;
   box-shadow: 0 8px 24px rgba(0,0,0,.25); transform: rotate(1.5deg); }
-.badge.related { color: var(--accent); border: 1px solid var(--accent); background: transparent; }
-.links.related { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
 .pairmodal { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: center;
   justify-content: center; padding: 12px; }
 .pairbox { background: var(--panel); color: var(--ink); border-radius: 14px; padding: 16px; width: min(100%, 520px);
