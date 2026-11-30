@@ -465,6 +465,53 @@ def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-0309: a question posted --about an entry links it at the very top of the question page; the entry links back
+    to the question (with its state) at the bottom, above Your review, before and after Finbar sends his review."""
+    (tmp / 'about').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'about', None)
+    (tmp / 'about' / 'c.json').write_text(json.dumps({'title': 'Oxy calibration results', 'blocks': [{'type': 'text', 'md': 'Fit.'}]}))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-oxy', '--importance', 'high',
+               '--spec', str(tmp / 'about' / 'c.json')).strip()
+    qid = loop(loop_bin, repo, 'post', 'question', 'Which fit do we keep?', '--from', 'HIGH-oxy', '--about', cid).strip()
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + f'#/item/{qid}')
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector(f'.item-head .id >> text={qid}')
+    top = page.locator('.item-head .about-box')
+    first = page.evaluate("[...document.querySelector('.item-head').children].findIndex((c) => c.classList.contains('about-box'))")
+    check(page, top.count() == 1 and cid in top.inner_text() and 'Oxy calibration results' in top.inner_text() and first == 1,
+          f'About: the question links its entry at the top, under the back row (position {first})', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-about-question.png')
+    top.locator('a.aboutlink').click()
+    page.wait_for_selector(f'.item-head .id >> text={cid}')
+    asked = page.locator('section.about-box.asked')
+    order = page.evaluate("(() => { const b = document.querySelector('section.about-box.asked'); const a = document.querySelector('section.answer');"
+                          " return !!(b && a && b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
+    check(page, asked.count() == 1 and qid in asked.inner_text() and 'Which fit do we keep?' in asked.inner_text()
+          and 'open' in asked.inner_text() and order,
+          'About: the entry links back to the question, with its state, just above Your review', failures)
+    page.locator('section.answer .choice-btn[data-choice="Understood"]').click()
+    page.locator('section.answer button.primary').click()
+    page.wait_for_selector('section.answer .after >> text=Sent.')
+    after = page.locator('section.answer .asked-after a.aboutlink')
+    check(page, asked.count() == 1 and after.count() == 1 and qid in after.inner_text(),
+          'About: after Send review the question is still linked, also beside "Sent."', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-about-entry.png', full_page=True)
+    after.click()
+    page.wait_for_selector(f'.item-head .id >> text={qid}')
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'About: no sideways scroll', failures)
+    check(page, not errors, f'About: no page errors {errors}', failures)
+    ctx.close()
+
+
 def run(loop_bin, graph, shots):
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as t:
@@ -2203,6 +2250,7 @@ def run(loop_bin, graph, shots):
                 ctx.close()
                 check_file_links(browser, base, repo, vp, label, failures)
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
             page = ctx.new_page()

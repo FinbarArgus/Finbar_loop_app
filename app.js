@@ -823,6 +823,23 @@
     return next ? el('a', { class: 'next', href: `#/item/${next.id}` }, `${label} → ${next.id}`) : null;
   }
 
+  // A question's links to the entries it is about (`about`, set by the posting session), and an entry's links
+  // back to the questions about it, each with its title and state, from the index.
+  const entryLink = (r) => {
+    const x = index.items.find((y) => y.id === r);
+    return el('a', { href: `#/item/${r}`, class: 'aboutlink' }, el('b', {}, r), ' ',
+      el('span', { html: inline(x ? x.title : '(not found)') }),
+      x && x.kind === 'question' ? el('span', { class: 'badge' }, x.status) : null);
+  };
+  const aboutBox = (it) => (it.about || []).length ? el('div', { class: 'about-box' },
+    el('div', { class: 'about-h' }, it.about.length > 1 ? 'About these entries' : 'About'), ...it.about.map(entryLink)) : null;
+  const askedAbout = (id) => index.items.filter((x) => (x.about || []).includes(id)).map((x) => x.id);
+  const askedBox = (id) => {
+    const qs = askedAbout(id);
+    return qs.length ? el('section', { class: 'about-box asked' },
+      el('div', { class: 'about-h' }, qs.length > 1 ? 'Questions about this entry' : 'A question about this entry'), ...qs.map(entryLink)) : null;
+  };
+
   async function showItem(id) {
     const [it] = await Promise.all([getJSON(`items/${id}/item.json`), refreshIndex()]);
     window.LoopRender.setMacros(it.macros);
@@ -848,6 +865,7 @@
       el('div', { class: 'navrow' }, el('a', { href: backOf(row).hash, class: 'back' }, `← ${backOf(row).label}`),
         el('span', { class: 'grow' }), pos ? el('span', { class: 'pos' }, `${pos} of ${total}`) : null,
         nextLink(id, 'Next')),
+      aboutBox(it),
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
         state,
         qs.length > 1 ? el('span', { class: 'badge' }, `${qs.length} questions`) : null,
@@ -930,7 +948,7 @@
     const foot = el('div', { class: 'navrow footnav' }, el('a', { href: backOf(row).hash, class: 'back' }, `← ${backOf(row).label}`),
       el('span', { class: 'grow' }), nextLink(id, 'Next'));
     main().replaceChildren(head, body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '',
-      ...(bundlePanel ? [bundlePanel] : []), answerPanel, foot);
+      ...(bundlePanel ? [bundlePanel] : []), askedBox(id) || '', answerPanel, foot);
     requestAnimationFrame(() => window.LoopRender.fitWide(main()));
     let sig = JSON.stringify([it.details, it.forwarded]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
     const check = async (force) => {
@@ -1139,6 +1157,8 @@
     const sent = el('div', { class: 'after' });
     if (justSent === it.id) {
       sent.append(el('span', {}, 'Sent. '), nextLink(it.id, 'Next item') || backLink(it.id));
+      const asked = askedAbout(it.id);
+      if (asked.length) sent.append(el('div', { class: 'asked-after' }, 'Questions about this: ', ...asked.map(entryLink)));
     }
     const comp = composer({
       placeholder: it.kind === 'review' ? 'Comments for the agent (optional). Images welcome.'
