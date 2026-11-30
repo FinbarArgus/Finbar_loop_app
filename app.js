@@ -265,7 +265,9 @@
   // After a send: a failed redraw is left to the next poll, so it never reads as a failed send.
   const redraw = async () => { try { if (refreshItem) await refreshItem(); } catch (e) { console.warn('redraw', e); } };
   let justSent = null;               // id of the item whose answer was just sent (shows Next)
-  const SECTIONS = [['question', 'Questions'], ['content', 'Content'], ['pr', 'Review']];
+  // Two tabs: Questions, and Review for every review entry (the index's content and pr sections).
+  const SECTIONS = [['question', 'Questions'], ['review', 'Review']];
+  const tabOf = (s) => (s === 'content' || s === 'pr' ? 'review' : s);
   const filterOf = (tab) => safeGet(`loop.filter.${tab}`) || 'all';
 
   function age(iso) {
@@ -275,8 +277,15 @@
 
   // Where an item sits: LOOP's index decides (a batch answered in part stays on the board).
   function sectionOf(it) {
-    return it.section;
+    return tabOf(it.section);
   }
+  // A review entry's labels: "content" when it has blocks, "PR" when it has PR rows (a bundle) or PR links.
+  const hasContent = (it) => (it.n_blocks != null ? it.n_blocks > 0 : (it.blocks ? it.blocks.length > 0 : it.category === 'content'));
+  const hasPR = (it) => !!(it.n_prs || it.bundle || it.category === 'pr'
+    || (it.links || []).some((u) => /\/pull\/\d+/.test(u)));
+  const kindChips = (it) => it.kind !== 'review' ? [] : [
+    hasContent(it) ? el('span', { class: 'badge kind content' }, 'content') : null,
+    hasPR(it) ? el('span', { class: 'badge kind pr' }, 'PR') : null];
   const isHistory = (it) => (it.section === 'answered' || it.section === 'closed')
     && !String(it.closed_reason || '').startsWith('grouped into');
 
@@ -299,6 +308,7 @@
     const partial = it.n_questions > 1 && it.n_answered > 0 && it.n_answered < it.n_questions;
     return el('a', { class: `card imp-${it.importance}`, href: `#/item/${it.id}` },
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
+        ...kindChips(it),
         it.blocking_now ? el('span', { class: 'badge block' }, 'blocking') : null,
         it.soon_blocking ? el('span', { class: 'badge soon' }, 'soon blocking') : null,
         it.stage ? el('span', { class: `badge stage ${it.stage}` }, it.stage === 'in-progress' ? 'in progress' : 'ready') : null,
@@ -391,6 +401,7 @@
     await refreshIndex();
     const groups = boardGroups();
     const nblock = (k) => nblockIn(groups, k);
+    tab = tabOf(tab);                  // old links: #/list/content, #/list/pr
     tab = SECTIONS.some(([k]) => k === tab) ? tab
       : SECTIONS.map(([k]) => k).find((k) => nblock(k)) || SECTIONS.map(([k]) => k).find((k) => groups[k].length) || 'question';
     await useTree();
@@ -403,10 +414,11 @@
       soon: ['Soon blocking', (x) => x.soon_blocking],
       'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
       ready: ['Ready', (x) => x.stage === 'ready'],
+      prs: ['PRs', hasPR],
       collab: ['Collab', (x) => !!x.collab],
       all: ['All', () => true],
     };
-    const names = tab === 'content' ? ['blocking', 'soon', 'in-progress', 'ready', 'collab', 'all'] : ['blocking', 'soon', 'all'];
+    const names = tab === 'review' ? ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] : ['blocking', 'soon', 'all'];
     const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
     const sw = el('div', { class: 'switch' }, names.map((f) =>
       el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab); } },
@@ -430,7 +442,7 @@
   // session that asked it (agents read only that item, never the history).
   function historyBox(tab) {
     const label = (SECTIONS.find(([k]) => k === tab) || [, ''])[1];
-    const past = index.items.filter((x) => isHistory(x) && (x.home || 'question') === tab)
+    const past = index.items.filter((x) => isHistory(x) && tabOf(x.home || 'question') === tab)
       .sort((a, b) => (b.updated || b.created).localeCompare(a.updated || a.created));
     const box = el('details', { class: 'history' }, el('summary', {}, `${label} history (${past.length})`));
     let day = null;
@@ -508,7 +520,7 @@
   const byRole = (a, b) => H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
   // Open items in board order, for Next.
   function boardOrder() {
-    const order = ['question', 'content', 'pr'];
+    const order = SECTIONS.map(([k]) => k);
     return index.items.filter((x) => order.includes(sectionOf(x)))
       .sort((a, b) => order.indexOf(sectionOf(a)) - order.indexOf(sectionOf(b)) || byRole(a, b));
   }
@@ -558,6 +570,7 @@
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
         row.blocking_now ? el('span', { class: 'badge block' }, 'blocking') : it.blocking ? el('span', { class: 'badge soon' }, 'soon blocking: the agent needs it before ' + (it.holds_up || 'a later step')) : null,
         qs.length > 1 ? el('span', { class: 'badge' }, `${qs.length} questions`) : null,
+        ...kindChips(it),
         row.stage ? el('span', { class: `badge stage ${row.stage}` }, row.stage === 'in-progress' ? 'in progress' : 'ready') : null,
         (it.versions || 1) > 1 ? el('span', { class: 'badge' }, `version ${it.versions}, updated ${age(it.updated)} ago`) : null,
         reopened(it),
@@ -568,6 +581,10 @@
       it.links && it.links.length ? el('div', { class: 'links' }, it.links.map((u) => el('a', { href: u, target: '_blank', rel: 'noopener' }, u.replace(/^https?:\/\//, '')))) : null);
     const body = el('div', { class: 'blocks' });
     window.LoopRender.blocks(body, it.blocks, ctx);
+    if (it.kind === 'review' && !(it.blocks || []).length) {
+      body.append(el('p', { class: 'empty no-content' }, hasPR(it)
+        ? 'No content posted for this PR entry yet: review the PRs below, or ask for detail.' : 'No content posted.'));
+    }
     // Long content: a contents list of its sections, with open all / close all.
     const secs = [...body.querySelectorAll(':scope > details.section')];
     if (secs.length >= 3) {
@@ -624,7 +641,9 @@
     const generalBox = !['open'].includes(it.status) ? revisitBox(id)
       : qs.length ? null : detailBox(id, {}, 'More detail before you review?');
     const perm = isPermission(it) ? permissionBar(it, async () => { if (refreshItem) await refreshItem(); }) : null;
-    main().replaceChildren(head, ...(bundlePanel ? [bundlePanel] : []), body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '', answerPanel);
+    // Content first; the PR rows to approve sit at the bottom, just above the overall verdict.
+    main().replaceChildren(head, body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '',
+      ...(bundlePanel ? [bundlePanel] : []), answerPanel);
     requestAnimationFrame(() => window.LoopRender.fitWide(main()));
     let sig = JSON.stringify([it.details, it.forwarded]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
     const check = async (force) => {
@@ -716,7 +735,7 @@
     return out;
   }
 
-  // The rows at the top of a bundle: each PR's class, why, the verdict sent, Approve / Changes with a note,
+  // The rows of a bundle, below its content: each PR's class, why, the verdict sent, Approve / Changes with a note,
   // and a link down to the section that reviews it. Verdicts chosen and not yet sent are kept in the item's
   // store ('prs') until "Send review" sends them. after() updates the answer panel's count.
   function drawBundle(box, it, st, given, body, after) {
@@ -743,7 +762,7 @@
             e.preventDefault();
             sec.open = true;
             sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          } }, 'Review ↓') : null),
+          } }, 'Review ↑') : null),
         el('div', { class: 'bwhy', html: inline(p.why || '') }),
         g ? el('div', { class: `bgiven ${g.verdict}` }, `You sent: ${g.verdict === 'approve' ? 'approve' : 'changes'}`,
           g.text ? ` — ${g.text}` : '', g.at ? ` · ${age(g.at)} ago` : '') : null,
@@ -961,7 +980,7 @@
         (r.recent || []).length ? el('details', { class: 'arecent' }, el('summary', {}, `Its entries (${r.recent.length})`),
           el('div', { class: 'alinks' }, r.recent.map((x) => el('a', { href: `#/item/${x.id}`, class: 'alink' + (x.blocking_now ? ' blocking' : '') },
             el('b', {}, x.id), ` ${x.title.slice(0, 70)} `,
-            el('span', { class: 'who' }, `${{ question: 'question', content: 'content', pr: 'review' }[x.tab] || x.tab}${['answered', 'closed'].includes(x.status) ? ' · ' + x.status : ''}`))))) : null,
+            el('span', { class: 'who' }, `${{ question: 'question', content: 'review', pr: 'review' }[x.tab] || x.tab}${['answered', 'closed'].includes(x.status) ? ' · ' + x.status : ''}`))))) : null,
         messageBox(r)))
         : el('p', { class: 'empty' }, 'None.')));
     await loadMine().catch(() => {});

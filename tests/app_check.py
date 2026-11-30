@@ -277,12 +277,12 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
     cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-a', '--importance', 'med', '--collab',
                '--spec', str(tmp / 'collab.json'), '--figure', str(tmp / 'fig.png'))
     item = lambda: json.loads((repo / 'items' / cid / 'item.json').read_text())
-    page.goto(base + '#/list/content')
+    page.goto(base + '#/list/review')
     page.reload()
     page.locator('.switch button', has_text='Collab').click()
     page.wait_for_selector('.switch button.on >> text=Collab')
     ids = page.locator('.cards .card .id').all_inner_texts()
-    check(page, ids == [cid], f'Content: the Collab filter shows only collab entries {ids}', failures)
+    check(page, ids == [cid], f'Review: the Collab filter shows only collab entries {ids}', failures)
 
     page.goto(base + f'#/item/{cid}')
     page.wait_for_selector('.collab-box')
@@ -414,9 +414,9 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.card')
                 tabs = page.locator('.tabs a').all_inner_texts()
                 perm_label = 'Perm' if label == 'phone' else 'Permission'
-                check(page, [t.rstrip('0123456789') for t in tabs[:1]] == [perm_label] and [t[:4] for t in tabs[1:]] == ['Ques', 'Cont', 'Revi']
+                check(page, [t.rstrip('0123456789') for t in tabs[:1]] == [perm_label] and [t[:4] for t in tabs[1:]] == ['Ques', 'Revi']
                       and tabs[1].endswith('31') and page.locator('.meta a[data-meta="permission"]').count() == 0,
-                      f'Agents tabs: {perm_label} left of Questions/Content/Review (blocking count), not in the header {tabs}', failures)
+                      f'Agents tabs: {perm_label} left of Questions/Review (blocking count), not in the header {tabs}', failures)
                 if shots:
                     page.locator('.tabs').screenshot(path=f'{shots}/{label}-agents-tabs.png')
                 check(page, page.locator('.card .id').first.inner_text() == 'Q-0001', 'blocking question listed first', failures)
@@ -661,12 +661,13 @@ def run(loop_bin, graph, shots):
                     pass
                 check(page, 'Questions history (2)' in page.locator('details.history > summary').inner_text(),
                       'answered questions move to the Questions history', failures)
-                check(page, page.locator('.tabs a').count() == 4, 'four tabs, history below', failures)
-                page.goto(base + '#/list/content')
+                check(page, page.locator('.tabs a').count() == 3, 'three tabs (Permission, Questions, Review), history below', failures)
+                page.goto(base + '#/list/content')            # an old link lands on Review
                 page.wait_for_selector('.switch button >> text=In progress')
                 labels = page.locator('.switch button').all_inner_texts()
-                check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'Collab', 'All'],
-                      f'content filters {labels}', failures)
+                check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'PRs', 'Collab', 'All']
+                      and page.locator('.tabs a.on').inner_text().startswith('Review'),
+                      f'Review filters, and #/list/content opens Review {labels}', failures)
                 page.locator('.switch button', has_text='In progress').click()
                 page.wait_for_selector('.switch button.on >> text=In progress')
                 check(page, page.locator('.card').count() == 1 and 'in progress' in page.locator('.card').inner_text(),
@@ -679,8 +680,8 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.switch button')
                 page.goto(base + '#/list/pr')
                 page.wait_for_selector('details.history > summary >> text=Review history')
-                check(page, 'Review history (1)' in page.locator('details.history > summary').inner_text(),
-                      'each tab has only its own history', failures)
+                hist = page.locator('details.history > summary').inner_text()
+                check(page, 'Review history (3)' in hist, f'Review history holds both content and PR entries {hist}', failures)
                 page.goto(base + '#/list/question')
                 page.wait_for_selector('details.history')
                 page.locator('details.history > summary').click()
@@ -703,14 +704,14 @@ def run(loop_bin, graph, shots):
                     page.wait_for_selector('.navrow a.back')
                     b = page.locator('.navrow a.back')
                     return b.inner_text(), b.get_attribute('href')
-                page.goto(base + '#/list/content')
+                page.goto(base + '#/list/review')
                 page.locator('.cards .card').first.click()
                 got = back()
                 content_item = page.url
                 page.locator('.navrow a.back').click()
                 page.wait_for_selector('.tabs a.on')
-                check(page, got == ('← Content', '#/list/content') and page.locator('.tabs a.on').inner_text().startswith('Content'),
-                      f'Back from a Content entry returns to Content {got}', failures)
+                check(page, got == ('← Review', '#/list/review') and page.locator('.tabs a.on').inner_text().startswith('Review'),
+                      f'Back from a Review entry returns to Review {got}', failures)
                 page.goto(base + '#/status')
                 page.locator('.agent', has_text='HIGH-session-a').locator('.alinks a', has_text='Q-0001').first.click()
                 got = back()
@@ -718,7 +719,7 @@ def run(loop_bin, graph, shots):
                 page.goto(content_item)
                 page.reload()
                 got = back()
-                check(page, got == ('← Content', '#/list/content'), f'Back from an item opened by link goes to its own tab {got}', failures)
+                check(page, got == ('← Review', '#/list/review'), f'Back from an item opened by link goes to its own tab {got}', failures)
                 # Tasks: the ledger's task list by agent in role order, each with its status chip, age and source; filters;
                 # done ones collapsed at the foot.
                 import datetime as _dtt
@@ -1336,6 +1337,22 @@ def run(loop_bin, graph, shots):
                                                                          mkpr(651, 'low', 'docs only'), mkpr(652, 'low', 'a test only')]}
                 it['page'] = 'pr-review'
                 bp.write_text(json.dumps(it))
+                # One list of content and PR entries, each labelled by what it has (C-0001: no blocks, a plain link).
+                page.goto(base + '#/list/review')
+                page.reload()
+                page.locator('.switch button', has_text='All').click()
+                page.wait_for_selector(f'.cards .card >> text={bid}')
+                ids = page.locator('.cards .card .id').all_inner_texts()
+                chips = {c.locator('.id').inner_text(): c.locator('.badge.kind').all_inner_texts() for c in page.locator('.cards .card').all()}
+                check(page, 'C-0001' in ids and chips.get(bid) == ['content', 'PR'] and chips.get('C-0001') == [],
+                      f'Review: one list of C- and R- entries with content / PR chips {chips}', failures)
+                if shots:
+                    page.screenshot(path=f'{shots}/{label}-review-tab.png', full_page=True)
+                page.locator('.switch button', has_text='PRs').click()
+                page.wait_for_selector('.switch button.on >> text=PRs')
+                prs = page.locator('.cards .card .id').all_inner_texts()
+                check(page, prs == [bid], f'Review: the PRs filter shows the PR entries {prs}', failures)
+                page.locator('.switch button', has_text='All').click()
                 page.goto(base + f'#/item/{bid}')
                 page.reload()
                 page.wait_for_selector('.bundle .bpr')
@@ -1343,6 +1360,25 @@ def run(loop_bin, graph, shots):
                 check(page, rows.count() == 3 and page.locator('.bundle .bpr.cls-high').count() == 1
                       and 'changes the solver API' in rows.nth(0).inner_text() and '0 of 3' in page.locator('.bundle').inner_text(),
                       'Bundle: a row per PR with its class and why', failures)
+                order = page.evaluate('''() => [...document.querySelectorAll('#main > *')].map((e) => e.className.split(' ')[0])''')
+                check(page, order.index('blocks') < order.index('bundle') < order.index('answer')
+                      and page.locator('.item-head .badge.kind').all_inner_texts() == ['content', 'PR'],
+                      f'Bundle: content first, the PR rows at the bottom above Your review; chips content and PR {order}', failures)
+                if shots:
+                    page.screenshot(path=f'{shots}/{label}-review-bundle.png', full_page=True)
+                if label == 'computer':          # a PR entry with no content still renders, and says so
+                    bare = loop(loop_bin, repo, 'post', 'review', 'PR 77', '--from', 'LOW-x', '--category', 'pr',
+                                '--link', 'https://github.com/org/repo/pull/77')
+                    page.goto(base + f'#/item/{bare}')
+                    page.reload()
+                    page.wait_for_selector('.no-content')
+                    check(page, page.locator('.item-head .badge.kind').all_inner_texts() == ['PR']
+                          and page.locator('.answer .choice-btn', has_text='Reviewed: fine').count() == 1,
+                          'A PR entry with no blocks renders: a note, the PR chip and its verdict', failures)
+                    loop(loop_bin, repo, 'close', bare)
+                    page.goto(base + f'#/item/{bid}')
+                    page.reload()
+                    page.wait_for_selector('.bundle .bpr')
                 page.locator('.bundle .bapprove-low').click()
                 check(page, page.locator('.bundle .bpr.cls-low .v-approve.on').count() == 2
                       and page.locator('.bundle .bpr.cls-high .v-approve.on').count() == 0
@@ -1354,7 +1390,7 @@ def run(loop_bin, graph, shots):
                       'Bundle: choosing a verdict keeps the comment typed', failures)
                 page.locator('.bundle .bpr.cls-high .bsec').click()
                 check(page, page.locator('details.section#ca-650').get_attribute('open') is not None
-                      and page.locator('details.section#ca-651').get_attribute('open') is None, 'Bundle: Review ↓ opens its section', failures)
+                      and page.locator('details.section#ca-651').get_attribute('open') is None, 'Bundle: Review ↑ opens its section', failures)
                 page.locator('.answer button.primary').click()
                 page.wait_for_selector('.bundle >> text=3 of 3 with your verdict')
                 ans = [json.loads(f.read_text()) for f in (repo / f'answers/{bid}').glob('*.json')]
