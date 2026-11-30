@@ -292,6 +292,36 @@
   async function refreshIndex() {
     await useTree();
     index = await getJSON('index.json');
+    index.items.forEach((x) => { x.later = laterIn(x); });
+  }
+
+  // Now / Later: Finbar sets an open item aside for later. Each toggle writes labels/<id>/<stamp>-later.json or
+  // -now.json; the newest file wins (the ledger reads it the same way and drops it when the item closes).
+  // The tree is read here, not the index's `later`, so a toggle shows before the ledger rewrites the index.
+  const isOpen = (x) => SECTIONS.some(([k]) => k === sectionOf(x));
+  function laterIn(x) {
+    const names = filesIn(`labels/${x.id}`);
+    return isOpen(x) && names.length > 0 && names[names.length - 1].endsWith('-later.json');
+  }
+  async function setLater(row, on) {
+    const at = new Date().toISOString();
+    const body = { id: row.id, later: on, at, device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
+    // Named to the millisecond, so two taps in one second still sort in the order made.
+    await put(`labels/${row.id}/${at.replace(/[-:]/g, '')}-${on ? 'later' : 'now'}.json`, new TextEncoder().encode(JSON.stringify(body, null, 1)),
+      `${row.id}: ${on ? 'later' : 'now'}`);
+    row.later = on;
+  }
+  // The toggle on an open item's card and page. It stops the click reaching a card's link.
+  function laterButton(row, after) {
+    const b = el('button', { class: `laterbtn${row.later ? ' on' : ''}`, title: row.later ? 'Move it back to Now' : 'Set it aside in the Later tab',
+      onclick: async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        b.disabled = true;
+        await setLater(row, !row.later);
+        await after();
+      } }, row.later ? 'Move to Now' : 'Later');
+    return b;
   }
 
   function setPoll(fn, ms) {
@@ -303,7 +333,7 @@
   const reopened = (it) => it.status === 'open' && it.reopened
     ? el('span', { class: 'badge reopened' }, 'new version since your answer') : null;
 
-  function card(it) {
+  function card(it, after) {
     const sent = !it.reopened && filesIn(`answers/${it.id}`).length;
     const partial = it.n_questions > 1 && it.n_answered > 0 && it.n_answered < it.n_questions;
     return el('a', { class: `card imp-${it.importance}`, href: `#/item/${it.id}` },
@@ -322,7 +352,8 @@
         sent && !partial ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
-      el('div', { class: 'from' }, roleDot(it.from.name), it.from.name, it.holds_up ? ` · holds up: ${it.holds_up}` : ''));
+      el('div', { class: 'from' }, roleDot(it.from.name), it.from.name, it.holds_up ? ` · holds up: ${it.holds_up}` : '',
+        el('span', { class: 'grow' }), after ? laterButton(it, after) : null));
   }
 
   // A permission prompt (posted by the PermissionRequest hook): Approve/Deny in one tap; the loop types it into
@@ -377,10 +408,10 @@
     return el('i', { class: 'rdot', style: `background:${H.LIGHTS[role]}`, title: role === 'loop' ? 'LOOP' : H.ROLE_TEXT[role] });
   };
 
-  // The board's items by section, each in board order.
-  function boardGroups() {
+  // The board's items by section, each in board order: the Now half (the default), or the Later half.
+  function boardGroups(later = false) {
     const groups = Object.fromEntries(SECTIONS.map(([k]) => [k, []]));
-    index.items.forEach((it) => { const s = sectionOf(it); if (groups[s]) groups[s].push(it); });
+    index.items.forEach((it) => { const s = sectionOf(it); if (groups[s] && !!it.later === later) groups[s].push(it); });
     Object.values(groups).forEach((g) => g.sort(byRole));
     return groups;
   }
@@ -397,16 +428,31 @@
     nblockIn(groups, k) ? el('span', { class: 'nb', title: 'blocking' }, String(nblockIn(groups, k))) : null)));
   }
 
-  async function showList(tab) {
+  // A tab's Now / Later row. Later shows how many of its items block, so nothing blocking is set aside unseen.
+  function halfTabs(tab, half, groups, laterGroups) {
+    const nb = nblockIn(laterGroups, tab);
+    return el('nav', { class: 'halves' },
+      el('a', { href: `#/list/${tab}`, class: half === 'now' ? 'on' : '' }, 'Now', el('span', { class: 'n' }, String(groups[tab].length))),
+      el('a', { href: `#/list/${tab}/later`, class: half === 'later' ? 'on' : '' }, 'Later',
+        el('span', { class: 'n' }, String(laterGroups[tab].length)),
+        nb ? el('span', { class: 'nb', title: 'blocking: its agent waits on it' }, String(nb)) : null));
+  }
+
+  async function showList(tab, half) {
     await refreshIndex();
     const groups = boardGroups();
+    const laterGroups = boardGroups(true);
     const nblock = (k) => nblockIn(groups, k);
     tab = tabOf(tab);                  // old links: #/list/content, #/list/pr
     tab = SECTIONS.some(([k]) => k === tab) ? tab
-      : SECTIONS.map(([k]) => k).find((k) => nblock(k)) || SECTIONS.map(([k]) => k).find((k) => groups[k].length) || 'question';
+      : SECTIONS.map(([k]) => k).find((k) => nblock(k)) || SECTIONS.map(([k]) => k).find((k) => groups[k].length)
+        || SECTIONS.map(([k]) => k).find((k) => laterGroups[k].length) || 'question';
+    half = half === 'later' ? 'later' : 'now';
+    const here = half === 'later' ? laterGroups : groups;
     await useTree();
     const waiting = await permissionWaiting().catch(() => null);
-    backTo = { hash: `#/list/${tab}`, label: SECTIONS.find(([k]) => k === tab)[1] };
+    const label = SECTIONS.find(([k]) => k === tab)[1];
+    backTo = half === 'later' ? { hash: `#/list/${tab}/later`, label: `${label}: Later` } : { hash: `#/list/${tab}`, label };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
     // Filters inside a tab; an item can match several (a ready entry that blocks is under Blocking and Ready).
     const FILTERS = {
@@ -421,19 +467,22 @@
     const names = tab === 'review' ? ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] : ['blocking', 'soon', 'all'];
     const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
     const sw = el('div', { class: 'switch wrap' }, names.map((f) =>
-      el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab); } },
-        `${FILTERS[f][0]} (${groups[tab].filter(FILTERS[f][1]).length})`)));
-    const shown = groups[tab].filter(FILTERS[filter][1]);
+      el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab, half); } },
+        `${FILTERS[f][0]} (${here[tab].filter(FILTERS[f][1]).length})`)));
+    const shown = here[tab].filter(FILTERS[filter][1]);
     const list = el('div', { class: 'cards' });
-    if (!shown.length) list.append(el('p', { class: 'empty' }, filter === 'all' ? 'Nothing here.' : `Nothing ${FILTERS[filter][0].toLowerCase()} here.`));
-    shown.forEach((it) => list.append(card(it)));
-    main().replaceChildren(tabs, sw, list, historyBox(tab),
+    if (!shown.length) {
+      list.append(el('p', { class: 'empty' }, filter !== 'all' ? `Nothing ${FILTERS[filter][0].toLowerCase()} here.`
+        : half === 'later' ? 'Nothing set aside. Tap Later on an item to move it here.' : 'Nothing here.'));
+    }
+    shown.forEach((it) => list.append(card(it, () => showList(tab, half))));
+    main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups), sw, list, historyBox(tab),
       el('p', { class: 'foot' }, `Updated ${new Date(index.generated).toLocaleString()}`));
     setPoll(async () => {
       const before = index.generated + tree.paths.size;
       await loadTree();
       await refreshIndex();
-      if (index.generated + tree.paths.size !== before) showList(tab);
+      if (index.generated + tree.paths.size !== before) showList(tab, half);
     }, 60_000);
   }
 
@@ -525,7 +574,8 @@
       .sort((a, b) => order.indexOf(sectionOf(a)) - order.indexOf(sectionOf(b)) || byRole(a, b));
   }
   function nextAfter(id) {
-    const list = boardOrder();
+    const row = index.items.find((x) => x.id === id);
+    const list = boardOrder().filter((x) => !row || !!x.later === !!row.later);
     const k = list.findIndex((x) => x.id === id);
     const rest = list.slice(k + 1).concat(list.slice(0, Math.max(k, 0))).filter((x) => x.id !== id);
     return { next: rest[0] || null, pos: k >= 0 ? k + 1 : null, total: list.length };
@@ -537,6 +587,7 @@
   function backOf(row) {
     if (backTo) return backTo;
     const tab = SECTIONS.find(([k]) => k === sectionOf(row));
+    if (tab && row.later) return { hash: `#/list/${tab[0]}/later`, label: `${tab[1]}: Later` };
     return tab ? { hash: `#/list/${tab[0]}`, label: tab[1] } : { hash: '#/list', label: 'Board' };
   }
 
@@ -574,7 +625,9 @@
         row.stage ? el('span', { class: `badge stage ${row.stage}` }, row.stage === 'in-progress' ? 'in progress' : 'ready') : null,
         (it.versions || 1) > 1 ? el('span', { class: 'badge' }, `version ${it.versions}, updated ${age(it.updated)} ago`) : null,
         reopened(it),
-        el('span', { class: 'badge' }, it.status), el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
+        el('span', { class: 'badge' }, it.status), el('span', { class: 'grow' }),
+        isOpen(row) && row.id ? laterButton(row, () => route({ quiet: true })) : null,
+        el('span', { class: 'age' }, age(it.created))),
       el('h2', { html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), `From ${it.from.name}`, it.source === 'harvested' ? ' (found by the sweep)' : ''),
       it.holds_up ? el('div', { class: 'holds' }, `Holds up: ${it.holds_up}`) : null,
@@ -2264,7 +2317,7 @@
       else if (h[0] === 'manual') await showMine(h[1]);
       else if (h[0] === 'tree') await showTree();
       else if (h[0] === 'settings') showSettings();
-      else await showList(h[0] === 'list' ? h[1] : null);
+      else await showList(h[0] === 'list' ? h[1] : null, h[0] === 'list' ? h[2] : null);
       if (!quiet) window.scrollTo(0, 0);
       drawSide().catch(() => {});
       drawHeld().catch(() => {});
