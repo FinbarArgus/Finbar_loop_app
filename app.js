@@ -388,7 +388,7 @@
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), it.from.name, it.holds_up ? ` · holds up: ${it.holds_up}` : '',
-        el('span', { class: 'grow' }), after ? laterButton(it, after) : null));
+        after ? laterButton(it, after) : null));
   }
 
   // A permission prompt (posted by the PermissionRequest hook): Approve/Deny in one tap; the loop types it into
