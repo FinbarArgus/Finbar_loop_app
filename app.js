@@ -353,10 +353,135 @@
     return b;
   }
   // A short message at the bottom of the screen (a save that failed).
-  function notice(text) {
-    const n = el('div', { class: 'notice', role: 'alert' }, text);
+  function notice(text, kind) {
+    const n = el('div', { class: `notice${kind ? ' ' + kind : ''}`, role: kind === 'ok' ? 'status' : 'alert' }, text);
     document.body.append(n);
     setTimeout(() => n.remove(), 6000);
+  }
+
+  // Pair requests: drag one card onto another (a mouse drag, or on a phone a press of PAIR_HOLD ms, then drag). A
+  // window asks what to do with the two; the choice goes to LOOP as pairs/<time>.json (the ledger's README).
+  // Dropping a card on itself or on empty space does nothing.
+  const PAIR_HOLD = 450;
+  function pairDrag(list) {
+    let drag = null;                     // { card, ghost, dx, dy, over }
+    let press = null;                    // a mouse button down on a card, not yet a drag
+    let timer = null;                    // a touch held still, before it becomes a drag
+    let suppress = false;                // the click that ends a drag does not open the card
+    const rowOf = (id) => index.items.find((x) => x.id === id);
+    const start = (card, x, y) => {
+      const r = card.getBoundingClientRect();
+      const ghost = card.cloneNode(true);
+      ghost.classList.add('dragghost');
+      Object.assign(ghost.style, { width: `${r.width}px`, left: `${r.left}px`, top: `${r.top}px` });
+      document.body.append(ghost);
+      card.classList.add('dragging');
+      drag = { card, ghost, dx: x - r.left, dy: y - r.top, over: null };
+    };
+    const move = (x, y) => {
+      drag.ghost.style.left = `${x - drag.dx}px`;
+      drag.ghost.style.top = `${y - drag.dy}px`;
+      const hit = document.elementFromPoint(x, y);
+      const t = hit && hit.closest('.cards .card');
+      const over = t && t !== drag.card ? t : null;
+      if (over === drag.over) return;
+      if (drag.over) drag.over.classList.remove('droptarget');
+      if (over) over.classList.add('droptarget');
+      drag.over = over;
+    };
+    const end = (drop) => {
+      const d = drag;
+      drag = null;
+      d.ghost.remove();
+      d.card.classList.remove('dragging');
+      if (d.over) d.over.classList.remove('droptarget');
+      suppress = true;
+      setTimeout(() => { suppress = false; }, 0);
+      if (drop && d.over) pairDialog(rowOf(d.card.dataset.id), rowOf(d.over.dataset.id));
+    };
+    list.addEventListener('click', (e) => { if (suppress) { e.preventDefault(); e.stopPropagation(); } }, true);
+    list.addEventListener('dragstart', (e) => e.preventDefault());      // not the browser's own link drag
+    list.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('button')) return;
+      const card = e.target.closest('.card');
+      if (card) press = { card, x: e.clientX, y: e.clientY, id: e.pointerId };
+    });
+    list.addEventListener('pointermove', (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      if (!drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) {
+        start(press.card, press.x, press.y);
+        list.setPointerCapture(e.pointerId);
+      }
+      if (drag) move(e.clientX, e.clientY);
+    });
+    const release = (drop) => (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      press = null;
+      if (drag) end(drop);
+    };
+    list.addEventListener('pointerup', release(true));
+    list.addEventListener('pointercancel', release(false));
+    list.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || e.target.closest('button')) return;
+      const card = e.target.closest('.card');
+      if (!card) return;
+      const p = e.touches[0];
+      const at = { x: p.clientX, y: p.clientY };
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        start(card, at.x, at.y);
+        if (navigator.vibrate) navigator.vibrate(15);
+      }, PAIR_HOLD);
+    }, { passive: true });
+    list.addEventListener('touchmove', (e) => {
+      const p = e.touches[0];
+      if (drag) { e.preventDefault(); move(p.clientX, p.clientY); return; }
+      if (timer) { clearTimeout(timer); timer = null; }          // moved before the hold: a scroll
+    }, { passive: false });
+    list.addEventListener('touchend', () => { clearTimeout(timer); timer = null; if (drag) end(true); });
+    list.addEventListener('touchcancel', () => { clearTimeout(timer); timer = null; if (drag) end(false); });
+    list.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
+  }
+
+  // The window for a pair: names both entries, offers the three choices and a note, and sends it to LOOP.
+  const PAIR_CHOICES = [
+    ['combine', 'Combine into one', () => 'The agents merge them into one entry.'],
+    ['related', 'Related', (a, b) => `Link them: ${a.id} shows "related: ${b.id}" and ${b.id} "related: ${a.id}".`],
+    ['first', 'Do this one first', (a, b) => `${a.id} gets done before ${b.id}.`]];
+  function pairDialog(a, b) {
+    if (!a || !b || a.id === b.id) return;
+    let choice = null;
+    const btns = PAIR_CHOICES.map(([k, label, detail]) => el('button', { class: 'choice-btn', 'data-choice': k, onclick: () => {
+      choice = choice === k ? null : k;
+      btns.forEach((x) => x.classList.toggle('on', x.dataset.choice === choice));
+    } }, el('b', {}, label), el('span', {}, detail(a, b))));
+    const ta = el('textarea', { rows: 3, placeholder: 'Tell LOOP what to do with these two' });
+    const status = el('div', { class: 'status' });
+    const esc = (e) => { if (e.key === 'Escape') close(); };
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', esc); };
+    const sendBtn = el('button', { class: 'primary', onclick: async () => {
+      const text = ta.value.trim();
+      if (!choice && !text) { status.textContent = 'Choose what to do above, or tell LOOP in the box.'; return; }
+      sendBtn.disabled = true;
+      status.textContent = 'Sending…';
+      const at = new Date().toISOString();
+      const body = { a: a.id, b: b.id, choice, text, at, device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
+      const ok = await put(`pairs/${at.replace(/[-:]/g, '')}-${a.id}-${b.id}.json`, new TextEncoder().encode(JSON.stringify(body, null, 1)),
+        `pair ${a.id} + ${b.id}: ${choice || 'note'}`);
+      if (!ok) { sendBtn.disabled = false; status.textContent = 'Not sent: check the connection and try again.'; return; }
+      close();
+      notice(`Sent to LOOP: ${a.id} + ${b.id}. LOOP picks it up within about a minute.`, 'ok');
+    } }, 'Send');
+    const entry = (x, role) => el('div', { class: 'pairrow' }, el('span', { class: 'prole' }, role),
+      el('span', { class: 'id' }, x.id), el('span', { class: 'ptitle', html: inline(x.title) }));
+    const box = el('div', { class: 'pairbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${a.id} and ${b.id}` },
+      el('h3', {}, 'What should happen with these two?'), entry(a, 'Dragged'), entry(b, 'Onto'),
+      el('div', { class: 'choices' }, btns), ta, status,
+      el('div', { class: 'row' }, el('button', { class: 'ghost', onclick: close }, 'Cancel'), el('span', { class: 'grow' }), sendBtn));
+    const wrap = el('div', { class: 'pairmodal', onclick: (e) => { if (e.target === wrap) close(); } }, box);
+    document.body.append(wrap);
+    document.addEventListener('keydown', esc);
   }
 
   function setPoll(fn, ms) {
@@ -371,7 +496,7 @@
   function card(it, after) {
     const sent = !it.reopened && filesIn(`answers/${it.id}`).length;
     const partial = it.n_questions > 1 && it.n_answered > 0 && it.n_answered < it.n_questions;
-    return el('a', { class: `card imp-${it.importance}`, href: `#/item/${it.id}` },
+    return el('a', { class: `card imp-${it.importance}`, href: `#/item/${it.id}`, 'data-id': it.id },
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
         ...kindChips(it),
         it.blocking_now ? el('span', { class: 'badge block' }, 'blocking') : null,
@@ -384,6 +509,7 @@
         isPermission(it) ? el('span', { class: 'badge perm' }, 'permission') : null,
         it.requests_open ? el('span', { class: 'badge wait' }, 'detail requested') : null,
         it.n_details ? el('span', { class: 'badge' }, `${it.n_details} detail`) : null,
+        ...(it.related || []).map((r) => el('span', { class: 'badge related' }, `related: ${r}`)),
         sent && !partial ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
@@ -516,6 +642,7 @@
         : half === 'later' ? 'Nothing set aside. Tap Later on an item to move it here.' : 'Nothing here.'));
     }
     shown.forEach((it) => list.append(card(it, () => showList(tab, half, { local: true }))));
+    pairDrag(list);
     main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups), sw, list, historyBox(tab),
       el('p', { class: 'foot' }, `Updated ${new Date(index.generated).toLocaleString()}`));
     setPoll(async () => {
@@ -671,6 +798,8 @@
       el('h2', { html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), `From ${it.from.name}`, it.source === 'harvested' ? ' (found by the sweep)' : ''),
       it.holds_up ? el('div', { class: 'holds' }, `Holds up: ${it.holds_up}`) : null,
+      (it.related || []).length ? el('div', { class: 'links related' }, 'Related: ',
+        ...it.related.map((r) => el('a', { href: `#/item/${r}` }, r))) : null,
       it.links && it.links.length ? el('div', { class: 'links' }, it.links.map((u) => el('a', { href: u, target: '_blank', rel: 'noopener' }, u.replace(/^https?:\/\//, '')))) : null);
     const body = el('div', { class: 'blocks' });
     window.LoopRender.blocks(body, it.blocks, ctx);

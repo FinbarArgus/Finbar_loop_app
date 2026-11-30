@@ -539,6 +539,82 @@ def run(loop_bin, graph, shots):
                             move_all(f'#/list/{tab}')
                     move_all(f'#/list/{tab}/later')                 # back as it was
 
+                # T-0289: drag one card onto another; a window asks what to do with the two and sends it to LOOP.
+                open_half('#/list/question')
+                center = lambda cid: (lambda b: (b['x'] + b['width'] / 2, b['y'] + b['height'] / 3))(
+                    page.locator(f'.card[data-id="{cid}"]').bounding_box())
+                pairs = lambda: sorted((repo / 'pairs').glob('*.json')) if (repo / 'pairs').exists() else []
+
+                def mouse_drag(a, b, via=None):
+                    (ax, ay), (bx, by) = center(a), center(b)
+                    page.mouse.move(ax, ay)
+                    page.mouse.down()
+                    if via:                                        # out to another card first, then to b
+                        vx, vy = center(via)
+                        for k in range(1, 5):
+                            page.mouse.move(ax + (vx - ax) * k / 4, ay + (vy - ay) * k / 4)
+                        ax, ay = vx, vy
+                    for k in range(1, 9):
+                        page.mouse.move(ax + (bx - ax) * k / 8, ay + (by - ay) * k / 8)
+                    lit = page.locator('.card.droptarget').get_attribute('data-id') if page.locator('.card.droptarget').count() else None
+                    page.mouse.up()
+                    return lit
+
+                lit = mouse_drag('Q-0002', 'Q-0003')
+                page.wait_for_selector('.pairmodal')
+                box_text = page.locator('.pairbox').inner_text()
+                check(page, lit == 'Q-0003' and 'Q-0002' in box_text and 'A low one' in box_text and 'Q-0003' in box_text
+                      and 'Two set-up choices' in box_text and page.locator('.pairbox .choice-btn').count() == 3,
+                      f'drag onto a card: target lit ({lit}), the window names both entries and offers three choices', failures)
+                check(page, narrow(), 'pair window: no sideways scroll', failures)
+                if shots:
+                    page.locator('.pairbox .choice-btn[data-choice="related"]').click()
+                    page.locator('.pairbox textarea').fill('Same run: answer them together.')
+                    page.screenshot(path=f'{shots}/{label}-pair.png')
+                page.locator('.pairbox button', has_text='Cancel').click()
+                check(page, page.locator('.pairmodal').count() == 0 and not pairs() and page.url.endswith('#/list/question'),
+                      'Cancel closes the window and sends nothing', failures)
+                mouse_drag('Q-0002', 'Q-0002', via='Q-0003')       # out and back onto itself: nothing, and it does not open
+                page.wait_for_timeout(300)
+                check(page, page.locator('.pairmodal').count() == 0 and page.url.endswith('#/list/question'),
+                      'a drop on itself does nothing', failures)
+                mouse_drag('Q-0002', 'Q-0003')
+                page.locator('.pairbox .choice-btn[data-choice="related"]').click()
+                page.locator('.pairbox textarea').fill('Same run: answer them together.')
+                page.locator('.pairbox button.primary').click()
+                page.wait_for_selector('.notice.ok')
+                sent = json.loads(pairs()[-1].read_text()) if pairs() else {}
+                check(page, page.locator('.pairmodal').count() == 0 and 'Sent to LOOP: Q-0002 + Q-0003' in page.locator('.notice.ok').inner_text()
+                      and (sent.get('a'), sent.get('b'), sent.get('choice'), sent.get('text')) == ('Q-0002', 'Q-0003', 'related', 'Same run: answer them together.'),
+                      f'Send writes the pair request and says so {sent}', failures)
+                check(page, 'pair Q-0002+Q-0003' in loop(loop_bin, repo, 'pull'), 'loop pull picks the pair request up', failures)
+                page.evaluate('window.LoopApp.route()')                # redraw from the pulled ledger (same URL: goto would not)
+                page.wait_for_selector('.card[data-id="Q-0002"] .badge.related')
+                rel = page.locator('.card[data-id="Q-0002"] .badge.related').all_inner_texts() + page.locator('.card[data-id="Q-0003"] .badge.related').all_inner_texts()
+                check(page, rel == ['related: Q-0003', 'related: Q-0002'], f'related pair: each card names the other {rel}', failures)
+                if label == 'phone':                               # a press held still, then a drag
+                    (ax, ay), (bx, by) = center('Q-0001'), center('Q-0003')
+                    touch = ('([kind, x, y]) => { const t = window.__tt || document.elementFromPoint(x, y); window.__tt = t;'
+                             ' const p = new Touch({identifier: 1, target: t, clientX: x, clientY: y});'
+                             ' const live = kind === "touchend" ? [] : [p];'
+                             ' t.dispatchEvent(new TouchEvent(kind, {touches: live, targetTouches: live, changedTouches: [p], bubbles: true, cancelable: true}));'
+                             ' if (kind === "touchend") window.__tt = null; }')
+                    page.evaluate(touch, ['touchstart', ax, ay])
+                    page.wait_for_timeout(700)
+                    for k in range(1, 7):
+                        page.evaluate(touch, ['touchmove', ax + (bx - ax) * k / 6, ay + (by - ay) * k / 6])
+                    page.evaluate(touch, ['touchend', bx, by])
+                    page.wait_for_selector('.pairmodal')
+                    check(page, 'Q-0001' in page.locator('.pairbox').inner_text() and 'Q-0003' in page.locator('.pairbox').inner_text(),
+                          'phone: press, hold and drag opens the window', failures)
+                    page.locator('.pairbox button', has_text='Cancel').click()
+                page.locator('.card[data-id="Q-0002"] .laterbtn').click()          # the Later button still works
+                check(page, wait_halves(['Now2', 'Later1']) == ['Now2', 'Later1'], 'Later button still moves a card beside the drag', failures)
+                page.locator('.card[data-id="Q-0003"]').wait_for()
+                open_half('#/list/question/later')
+                page.locator('.card[data-id="Q-0002"] .laterbtn').click()
+                wait_halves(['Now3', 'Later0'])
+
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
                 page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")
