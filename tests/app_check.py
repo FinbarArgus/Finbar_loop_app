@@ -469,6 +469,44 @@ def run(loop_bin, graph, shots):
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()      # back as it was
                 check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again', failures)
 
+                # T-0284: the item moves at once while the save is still on its way; a failed save moves it back.
+                page.goto(base + '#/list/question')
+                page.wait_for_selector('.halves a.on >> text=Now')
+                fake, held = fake_github(repo), []
+                page.route('**/contents/labels/**', lambda route: held.append(route))
+                btn = page.locator('.card', has_text='A low one').locator('.laterbtn')
+                style = lambda: btn.evaluate('(b) => { const s = getComputedStyle(b); return [s.cursor, s.backgroundColor, s.borderColor, s.color]; }')
+                page.mouse.move(0, 0)
+                rest = style()
+                btn.hover()
+                page.wait_for_timeout(250)                       # the colour transition
+                hover = style()
+                check(page, hover[0] == 'pointer' and hover[1:] != rest[1:], f'Later button: pointer, highlighted on hover {rest} -> {hover}', failures)
+                page.mouse.move(0, 0)
+                btn.focus()
+                page.keyboard.press('Shift+Tab')
+                page.keyboard.press('Tab')                       # keyboard focus (focus-visible)
+                page.wait_for_timeout(250)
+                check(page, style()[1:] == hover[1:], 'Later button: same highlight on keyboard focus', failures)
+                btn.click()
+                got = wait_halves(['Now2', 'Later1'], timeout=1)
+                check(page, got == ['Now2', 'Later1'] and len(held) == 1 and len(list((repo / 'labels/Q-0002').glob('*.json'))) == 2,
+                      f'Later moves the item before the save returns {got}', failures)
+                fake(held.pop())
+                check(page, len(list((repo / 'labels/Q-0002').glob('*-later.json'))) == 2, 'the held save then lands', failures)
+                page.goto(base + '#/list/question/later')
+                page.wait_for_selector('.halves a.on >> text=Later')
+                page.locator('.card', has_text='A low one').locator('.laterbtn').click()
+                got = wait_halves(['Now3', 'Later0'], timeout=1)
+                held.pop().fulfill(status=500, body='{}')
+                back = wait_halves(['Now2', 'Later1'])
+                check(page, got == ['Now3', 'Later0'] and back == ['Now2', 'Later1'] and page.locator('.card', has_text='A low one').count() == 1
+                      and 'Not saved: Q-0002 is back in Later' in page.locator('.notice').inner_text(),
+                      f'a failed save moves it back and says so {got} -> {back}', failures)
+                page.unroute('**/contents/labels/**')
+                page.locator('.card', has_text='A low one').locator('.laterbtn').click()
+                check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again after the retry', failures)
+
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
                 page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")

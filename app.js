@@ -92,18 +92,21 @@
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(s);
   }
+  // Resolves true once GitHub has the file, false if the write failed (callers that must know check it).
   async function put(path, bytes, message) {
-    await gh(`/repos/${cfg.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, {
+    const ok = await gh(`/repos/${cfg.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, content: b64(bytes), branch: cfg.branch, sha: tree.sha.get(path) }),
     }).then((r) => r.json()).then((j) => {
-      if (!j || !j.content || !j.content.sha) { tree.sha.delete(path); return; }
+      if (!j || !j.content || !j.content.sha) { tree.sha.delete(path); return true; }
       tree.sha.set(path, j.content.sha);
       if (path.endsWith('.json')) jsonCache.set(path, { sha: j.content.sha, text: new TextDecoder().decode(bytes) });
-    }).catch(() => {});
+      return true;
+    }).catch(() => false);
     tree.paths.add(path);
     tree.stale = true;                   // the redraw after a write reloads the tree
+    return ok;
   }
   const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
     + '-' + Math.random().toString(36).slice(2, 5);
@@ -299,29 +302,61 @@
   // -now.json; the newest file wins (the ledger reads it the same way and drops it when the item closes).
   // The tree is read here, not the index's `later`, so a toggle shows before the ledger rewrites the index.
   const isOpen = (x) => SECTIONS.some(([k]) => k === sectionOf(x));
+  // A toggle being saved, by item id: it counts until a reloaded tree has its file (a poll may reload first).
+  const pendingLabels = new Map();
   function laterIn(x) {
+    const p = pendingLabels.get(x.id);
+    if (p && !tree.paths.has(p.path)) return isOpen(x) && p.on;
     const names = filesIn(`labels/${x.id}`);
     return isOpen(x) && names.length > 0 && names[names.length - 1].endsWith('-later.json');
   }
-  async function setLater(row, on) {
+  // Moves the item at once and saves in the background. Resolves false (the move undone) if the save failed.
+  function setLater(row, on) {
     const at = new Date().toISOString();
     const body = { id: row.id, later: on, at, device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
     // Named to the millisecond, so two taps in one second still sort in the order made.
-    await put(`labels/${row.id}/${at.replace(/[-:]/g, '')}-${on ? 'later' : 'now'}.json`, new TextEncoder().encode(JSON.stringify(body, null, 1)),
-      `${row.id}: ${on ? 'later' : 'now'}`);
+    const path = `labels/${row.id}/${at.replace(/[-:]/g, '')}-${on ? 'later' : 'now'}.json`;
+    const mine = { path, on };
+    pendingLabels.set(row.id, mine);
     row.later = on;
+    return put(path, new TextEncoder().encode(JSON.stringify(body, null, 1)), `${row.id}: ${on ? 'later' : 'now'}`).then((ok) => {
+      if (ok) return true;
+      tree.paths.delete(path);
+      if (pendingLabels.get(row.id) === mine) pendingLabels.delete(row.id);
+      row.later = laterIn(row);
+      return false;
+    });
   }
-  // The toggle on an open item's card and page. It stops the click reaching a card's link.
+  // The toggle on an open item's card and page. It stops the click reaching a card's link, relabels itself at once,
+  // and calls after() to redraw (a list redraws from memory, with no reload).
   function laterButton(row, after) {
-    const b = el('button', { class: `laterbtn${row.later ? ' on' : ''}`, title: row.later ? 'Move it back to Now' : 'Set it aside in the Later tab',
-      onclick: async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        b.disabled = true;
-        await setLater(row, !row.later);
-        await after();
-      } }, row.later ? 'Move to Now' : 'Later');
+    const b = el('button', { class: 'laterbtn' });
+    const label = () => {
+      b.classList.toggle('on', !!row.later);
+      b.title = row.later ? 'Move it back to Now' : 'Set it aside in the Later tab';
+      b.textContent = row.later ? 'Move to Now' : 'Later';
+    };
+    label();
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const saved = setLater(row, !row.later);
+      label();
+      if (after) after();
+      saved.then((ok) => {
+        if (ok) return;
+        label();
+        if (after) after();
+        notice(`Not saved: ${row.id} is back in ${row.later ? 'Later' : 'Now'}. Check the connection and try again.`);
+      });
+    });
     return b;
+  }
+  // A short message at the bottom of the screen (a save that failed).
+  function notice(text) {
+    const n = el('div', { class: 'notice', role: 'alert' }, text);
+    document.body.append(n);
+    setTimeout(() => n.remove(), 6000);
   }
 
   function setPoll(fn, ms) {
@@ -438,8 +473,10 @@
         nb ? el('span', { class: 'nb', title: 'blocking: its agent waits on it' }, String(nb)) : null));
   }
 
-  async function showList(tab, half) {
-    await refreshIndex();
+  let lastWaiting = null;               // the Permission tab's count from the last full draw
+  async function showList(tab, half, { local } = {}) {
+    if (local) index.items.forEach((x) => { x.later = laterIn(x); });
+    else await refreshIndex();
     const groups = boardGroups();
     const laterGroups = boardGroups(true);
     const nblock = (k) => nblockIn(groups, k);
@@ -449,8 +486,11 @@
         || SECTIONS.map(([k]) => k).find((k) => laterGroups[k].length) || 'question';
     half = half === 'later' ? 'later' : 'now';
     const here = half === 'later' ? laterGroups : groups;
-    await useTree();
-    const waiting = await permissionWaiting().catch(() => null);
+    if (!local) {
+      await useTree();
+      lastWaiting = await permissionWaiting().catch(() => null);
+    }
+    const waiting = lastWaiting;
     const label = SECTIONS.find(([k]) => k === tab)[1];
     backTo = half === 'later' ? { hash: `#/list/${tab}/later`, label: `${label}: Later` } : { hash: `#/list/${tab}`, label };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
@@ -475,7 +515,7 @@
       list.append(el('p', { class: 'empty' }, filter !== 'all' ? `Nothing ${FILTERS[filter][0].toLowerCase()} here.`
         : half === 'later' ? 'Nothing set aside. Tap Later on an item to move it here.' : 'Nothing here.'));
     }
-    shown.forEach((it) => list.append(card(it, () => showList(tab, half))));
+    shown.forEach((it) => list.append(card(it, () => showList(tab, half, { local: true }))));
     main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups), sw, list, historyBox(tab),
       el('p', { class: 'foot' }, `Updated ${new Date(index.generated).toLocaleString()}`));
     setPoll(async () => {
@@ -626,7 +666,7 @@
         (it.versions || 1) > 1 ? el('span', { class: 'badge' }, `version ${it.versions}, updated ${age(it.updated)} ago`) : null,
         reopened(it),
         el('span', { class: 'badge' }, it.status), el('span', { class: 'grow' }),
-        isOpen(row) && row.id ? laterButton(row, () => route({ quiet: true })) : null,
+        isOpen(row) && row.id ? laterButton(row) : null,
         el('span', { class: 'age' }, age(it.created))),
       el('h2', { html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), `From ${it.from.name}`, it.source === 'harvested' ? ' (found by the sweep)' : ''),

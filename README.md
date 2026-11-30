@@ -35,6 +35,7 @@ This repository holds code only. The items, figures and answers are in the priva
 | `vendor/katex` | KaTeX 0.16.11 (MIT), for the maths |
 | `tests/app_check.py` | Headless check against a fake GitHub API (Playwright) |
 | `tests/tab_speed.py` | Times switching the top tabs, with a delay per API request |
+| `tests/later_speed.py` | Times a Later / Move to Now click until the card moves, with a delay per request and per write |
 
 The content-security policy lets the page run only its own scripts and talk only to `api.github.com`. `collab.html` talks only to this site and the relay (`*.workers.dev`).
 
