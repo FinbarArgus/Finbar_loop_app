@@ -562,3 +562,11 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .pairbox .choice-btn.on { border-color: var(--accent); background: var(--soft); }
 .pairbox textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .notice.ok { background: var(--ok); }
+
+/* A question's "About" links (top of the page) and an entry's questions about it (bottom, above Your review) */
+.about-box { display: grid; gap: 6px; margin: 8px 0; padding: 10px 12px; border: 2px solid var(--accent);
+  border-radius: 10px; background: var(--soft); }
+.about-box .about-h { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.aboutlink { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 15px; text-decoration: none; }
+.aboutlink b { color: var(--accent); }
+.asked-after { margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
