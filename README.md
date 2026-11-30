@@ -13,7 +13,11 @@ This repository holds code only. The items, figures and answers are in the priva
    the home screen.
 2. Sign in (⚙). Use a fine-grained personal access token that can reach only the data repository,
    with **Contents: read and write** and nothing else. Give the repository as `owner/name`.
-3. The board has two tabs, Questions and Review, each split into **Now** (opens first) and **Later**.
+3. The board has two tabs, Questions and Review, each split into **Now** (opens first), **Sending** and **Later**.
+   Anything you send on an item (an answer, verdicts, a comment, a detail request, a revisit) moves it to
+   **Sending** at once; its card says what you sent, when, and which session it waits on. It goes back to Now
+   when the session responds (a new version, a detail added, a reopen), and leaves for good when it is closed
+   or answered with nothing more expected from you. Sending items never count as blocking.
    **Later** on an item's card or page sets it aside (it writes `labels/<id>/<time>-later.json`; **Move to
    Now** writes `-now.json`, and the newest file wins). The Later tab shows in red how many of its items
    still block an agent. Each item has:

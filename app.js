@@ -295,8 +295,18 @@
   async function refreshIndex() {
     await useTree();
     index = await getJSON('index.json');
-    index.items.forEach((x) => { x.later = laterIn(x); });
+    halveItems();
   }
+  // Each item's half of the board: Now, Sending (it waits on its session) or Later (set aside). An item in Sending
+  // never blocks: its agent has Finbar's reply (the ledger says so too once it reads the send).
+  function halveItems() {
+    index.items.forEach((x) => {
+      x.later = laterIn(x);
+      x.sending = sendingIn(x);
+      if (x.sending) { x.blocking_now = false; x.soon_blocking = false; }
+    });
+  }
+  const halfOf = (x) => (x.sending ? 'sending' : x.later ? 'later' : 'now');
 
   // Now / Later: Finbar sets an open item aside for later. Each toggle writes labels/<id>/<stamp>-later.json or
   // -now.json; the newest file wins (the ledger reads it the same way and drops it when the item closes).
@@ -309,6 +319,39 @@
     if (p && !tree.paths.has(p.path)) return isOpen(x) && p.on;
     const names = filesIn(`labels/${x.id}`);
     return isOpen(x) && names.length > 0 && names[names.length - 1].endsWith('-later.json');
+  }
+  // Sending: Finbar sent something on the item (an answer, verdicts, a comment, a detail request or a revisit) and
+  // waits for its session to respond. Its newest answers/ or requests/ file, named by UTC time, is newer than the
+  // index's `responded` (a new version, a detail answered, a reopen). put() adds a sent file to the tree at once, so a
+  // send moves the item straight away. An answered item is in Sending only while a request it was sent waits.
+  const SENT_NAME = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/;
+  function sentAt(dir) {
+    const m = filesIn(dir).map((n) => n.match(SENT_NAME)).filter(Boolean).pop();
+    return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0;
+  }
+  function sendingIn(x) {
+    const open = isOpen(x);
+    if (!x.responded || (!open && x.section !== 'answered')) return false;
+    const sent = Math.max(sentAt(`requests/${x.id}`), open ? sentAt(`answers/${x.id}`) : 0);
+    return sent > Date.parse(x.responded);
+  }
+  // A Sending card's line: what Finbar sent last, when, and the session it waits on.
+  function sentLine(it) {
+    const line = el('div', { class: 'sentline' }, `Waiting on ${it.from.name}`);
+    const last = [...filesIn(`answers/${it.id}`).map((n) => ['answers', n]), ...filesIn(`requests/${it.id}`).map((n) => ['requests', n])]
+      .filter(([, n]) => SENT_NAME.test(n)).sort((a, b) => a[1].localeCompare(b[1])).pop();
+    if (last) {
+      getJSON(`${last[0]}/${it.id}/${last[1]}`).then((a) => {
+        const prs = (a.prs || []).length;
+        const what = a.kind === 'revisit' ? 'a revisit' : last[0] === 'requests' ? 'a detail request'
+          : prs ? `${prs} verdict${prs > 1 ? 's' : ''}` : (a.answers || []).length > 1 ? `${a.answers.length} answers`
+            : a.choice ? `"${a.choice}"` : 'a comment';
+        const text = (a.text || '').trim();
+        line.replaceChildren(`You sent ${what}${text ? `: “${text.length > 90 ? text.slice(0, 90) + '…' : text}”` : ''}`,
+          ` · ${age(a.at || new Date().toISOString())} ago · waiting on ${it.from.name}`);
+      }).catch(() => {});
+    }
+    return line;
   }
   // Moves the item at once and saves in the background. Resolves false (the move undone) if the save failed.
   function setLater(row, on) {
@@ -508,11 +551,12 @@
         isPermission(it) ? el('span', { class: 'badge perm' }, 'permission') : null,
         it.requests_open ? el('span', { class: 'badge wait' }, 'detail requested') : null,
         it.n_details ? el('span', { class: 'badge' }, `${it.n_details} detail`) : null,
-        sent && !partial ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
+        sent && !partial && !it.sending ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
+      it.sending ? sentLine(it) : null,
       el('div', { class: 'from' }, roleDot(it.from.name), it.from.name, it.holds_up ? ` · holds up: ${it.holds_up}` : '',
-        after ? laterButton(it, after) : null));
+        after && !it.sending ? laterButton(it, after) : null));
   }
 
   // A permission prompt (posted by the PermissionRequest hook): Approve/Deny in one tap; the loop types it into
@@ -567,10 +611,14 @@
     return el('i', { class: 'rdot', style: `background:${H.LIGHTS[role]}`, title: role === 'loop' ? 'LOOP' : H.ROLE_TEXT[role] });
   };
 
-  // The board's items by section, each in board order: the Now half (the default), or the Later half.
-  function boardGroups(later = false) {
+  // The board's items by tab, each in board order: the Now half (the default), Sending or Later. Sending also holds
+  // answered items waiting on a revisit, under their home tab.
+  function boardGroups(half = 'now') {
     const groups = Object.fromEntries(SECTIONS.map(([k]) => [k, []]));
-    index.items.forEach((it) => { const s = sectionOf(it); if (groups[s] && !!it.later === later) groups[s].push(it); });
+    index.items.forEach((it) => {
+      const s = it.sending ? tabOf(isOpen(it) ? it.section : it.home || 'question') : sectionOf(it);
+      if (groups[s] && halfOf(it) === half) groups[s].push(it);
+    });
     Object.values(groups).forEach((g) => g.sort(byRole));
     return groups;
   }
@@ -587,36 +635,41 @@
     nblockIn(groups, k) ? el('span', { class: 'nb', title: 'blocking' }, String(nblockIn(groups, k))) : null)));
   }
 
-  // A tab's Now / Later row. Later shows how many of its items block, so nothing blocking is set aside unseen.
-  function halfTabs(tab, half, groups, laterGroups) {
+  // A tab's Now / Sending / Later row. Later shows how many of its items block, so nothing blocking is set aside
+  // unseen; Sending items wait on their sessions, so they never count as blocking.
+  function halfTabs(tab, half, groups, laterGroups, sendingGroups) {
     const nb = nblockIn(laterGroups, tab);
     return el('nav', { class: 'halves' },
       el('a', { href: `#/list/${tab}`, class: half === 'now' ? 'on' : '' }, 'Now', el('span', { class: 'n' }, String(groups[tab].length))),
+      el('a', { href: `#/list/${tab}/sending`, class: half === 'sending' ? 'on' : '', title: 'You sent something; waiting on its session' },
+        'Sending', el('span', { class: 'n' }, String(sendingGroups[tab].length))),
       el('a', { href: `#/list/${tab}/later`, class: half === 'later' ? 'on' : '' }, 'Later',
         el('span', { class: 'n' }, String(laterGroups[tab].length)),
         nb ? el('span', { class: 'nb', title: 'blocking: its agent waits on it' }, String(nb)) : null));
   }
 
+  const HALF_NAMES = { later: 'Later', sending: 'Sending' };
   let lastWaiting = null;               // the Permission tab's count from the last full draw
   async function showList(tab, half, { local } = {}) {
-    if (local) index.items.forEach((x) => { x.later = laterIn(x); });
+    if (local) halveItems();
     else await refreshIndex();
     const groups = boardGroups();
-    const laterGroups = boardGroups(true);
+    const laterGroups = boardGroups('later');
+    const sendingGroups = boardGroups('sending');
     const nblock = (k) => nblockIn(groups, k);
     tab = tabOf(tab);                  // old links: #/list/content, #/list/pr
     tab = SECTIONS.some(([k]) => k === tab) ? tab
       : SECTIONS.map(([k]) => k).find((k) => nblock(k)) || SECTIONS.map(([k]) => k).find((k) => groups[k].length)
         || SECTIONS.map(([k]) => k).find((k) => laterGroups[k].length) || 'question';
-    half = half === 'later' ? 'later' : 'now';
-    const here = half === 'later' ? laterGroups : groups;
+    half = ['later', 'sending'].includes(half) ? half : 'now';
+    const here = { now: groups, later: laterGroups, sending: sendingGroups }[half];
     if (!local) {
       await useTree();
       lastWaiting = await permissionWaiting().catch(() => null);
     }
     const waiting = lastWaiting;
     const label = SECTIONS.find(([k]) => k === tab)[1];
-    backTo = half === 'later' ? { hash: `#/list/${tab}/later`, label: `${label}: Later` } : { hash: `#/list/${tab}`, label };
+    backTo = half === 'now' ? { hash: `#/list/${tab}`, label } : { hash: `#/list/${tab}/${half}`, label: `${label}: ${HALF_NAMES[half]}` };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
     // Filters inside a tab; an item can match several (a ready entry that blocks is under Blocking and Ready).
     const FILTERS = {
@@ -637,11 +690,13 @@
     const list = el('div', { class: 'cards' });
     if (!shown.length) {
       list.append(el('p', { class: 'empty' }, filter !== 'all' ? `Nothing ${FILTERS[filter][0].toLowerCase()} here.`
-        : half === 'later' ? 'Nothing set aside. Tap Later on an item to move it here.' : 'Nothing here.'));
+        : half === 'later' ? 'Nothing set aside. Tap Later on an item to move it here.'
+          : half === 'sending' ? 'Nothing waiting on an agent. What you send on an item waits here until its agent responds.'
+            : 'Nothing here.'));
     }
     shown.forEach((it) => list.append(card(it, () => showList(tab, half, { local: true }))));
     pairDrag(list);
-    main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups), sw, list, historyBox(tab),
+    main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups, sendingGroups), sw, list, historyBox(tab),
       el('p', { class: 'foot' }, `Updated ${new Date(index.generated).toLocaleString()}`));
     setPoll(async () => {
       const before = index.generated + tree.paths.size;
@@ -740,7 +795,9 @@
   }
   function nextAfter(id) {
     const row = index.items.find((x) => x.id === id);
-    const list = boardOrder().filter((x) => !row || !!x.later === !!row.later);
+    // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending).
+    const from = backTo && backTo.hash.startsWith('#/list/') ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
+    const list = boardOrder().filter((x) => !row || halfOf(x) === from);
     const k = list.findIndex((x) => x.id === id);
     const rest = list.slice(k + 1).concat(list.slice(0, Math.max(k, 0))).filter((x) => x.id !== id);
     return { next: rest[0] || null, pos: k >= 0 ? k + 1 : null, total: list.length };
@@ -752,7 +809,7 @@
   function backOf(row) {
     if (backTo) return backTo;
     const tab = SECTIONS.find(([k]) => k === sectionOf(row));
-    if (tab && row.later) return { hash: `#/list/${tab[0]}/later`, label: `${tab[1]}: Later` };
+    if (tab && halfOf(row) !== 'now') return { hash: `#/list/${tab[0]}/${halfOf(row)}`, label: `${tab[1]}: ${HALF_NAMES[halfOf(row)]}` };
     return tab ? { hash: `#/list/${tab[0]}`, label: tab[1] } : { hash: '#/list', label: 'Board' };
   }
 
@@ -779,12 +836,20 @@
     };
     const { pos, total } = nextAfter(id);
     const row = index.items.find((x) => x.id === id) || {};
+    // Sending, blocking or soon blocking; redrawn after a send and when the session responds (item.json's `responded`).
+    const state = el('span', { class: 'hstate' });
+    const paintState = () => {
+      const sending = !!row.id && sendingIn({ ...row, responded: it.responded || row.responded });
+      state.replaceChildren(sending ? el('span', { class: 'badge sending' }, `sending: waiting on ${it.from.name}`)
+        : row.blocking_now ? el('span', { class: 'badge block' }, 'blocking')
+          : it.blocking ? el('span', { class: 'badge soon' }, 'soon blocking: the agent needs it before ' + (it.holds_up || 'a later step')) : '');
+    };
     const head = el('header', { class: 'item-head' },
       el('div', { class: 'navrow' }, el('a', { href: backOf(row).hash, class: 'back' }, `← ${backOf(row).label}`),
         el('span', { class: 'grow' }), pos ? el('span', { class: 'pos' }, `${pos} of ${total}`) : null,
         nextLink(id, 'Next')),
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
-        row.blocking_now ? el('span', { class: 'badge block' }, 'blocking') : it.blocking ? el('span', { class: 'badge soon' }, 'soon blocking: the agent needs it before ' + (it.holds_up || 'a later step')) : null,
+        state,
         qs.length > 1 ? el('span', { class: 'badge' }, `${qs.length} questions`) : null,
         ...kindChips(it),
         row.stage ? el('span', { class: `badge stage ${row.stage}` }, row.stage === 'in-progress' ? 'in progress' : 'ready') : null,
@@ -854,6 +919,7 @@
       for (let i = 0; i < threads.length; i++) await drawThread(threads[i], it, ctx, (x) => x.question === i);
       const counted = await drawAnswers(answerPanel, it, qs, picks, notes, st);
       if (bundlePanel) drawBundle(bundlePanel, it, st, await bundleGiven(it), body, counted);
+      paintState();
     };
     await redraw();
     const generalBox = !['open'].includes(it.status) ? revisitBox(id)

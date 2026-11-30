@@ -53,6 +53,8 @@ button, .ghost { font: inherit; cursor: pointer; border-radius: 8px; }
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
 .badge.block { background: var(--high); color: #fff; }
 .badge.wait { color: var(--wait); } .badge.ok { color: var(--ok); }
+.badge.sending { color: var(--accent); border: 1px solid currentColor; }
+.card .sentline { font-size: 13px; color: var(--accent); margin: 2px 0 4px; }
 .badge.kind { background: transparent; border: 1px solid currentColor; font-weight: 600; }
 .badge.kind.content { color: var(--paper, #6a4bc4); } .badge.kind.pr { color: var(--accent); }
 .no-content { font-style: italic; }
