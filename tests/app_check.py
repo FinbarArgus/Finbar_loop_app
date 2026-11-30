@@ -507,6 +507,38 @@ def run(loop_bin, graph, shots):
                 page.locator('.card', has_text='A low one').locator('.laterbtn').click()
                 check(page, wait_halves(['Now3', 'Later0']) == ['Now3', 'Later0'], 'Later tab empty again after the retry', failures)
 
+                # T-0288: the Later / Move to Now button sits at the bottom right of every card kind (a blocking question
+                # whose long holds-up line wraps, a batch, a PR, work in progress), in Now and in Later.
+                gaps = lambda: page.locator('.card').evaluate_all(
+                    '(cs) => cs.map((c) => { const a = c.getBoundingClientRect(), b = c.querySelector(".laterbtn").getBoundingClientRect();'
+                    ' return [c.querySelector(".id").textContent, Math.round(a.right - b.right), Math.round(a.bottom - b.bottom)]; })')
+
+                def open_half(href):             # wait for that half's own row and cards, not the last view's
+                    page.goto(base + href)
+                    page.wait_for_selector(f'.halves a.on >> text={"Later" if href.endswith("/later") else "Now"}')
+                    page.wait_for_selector('.card .laterbtn')
+
+                def move_all(href):              # every card in this half to the other one, one tap each
+                    open_half(href)
+                    for _ in range(20):
+                        n = page.locator('.card').count()
+                        if not n:
+                            break
+                        page.locator('.card .laterbtn').first.click()
+                        end = time.time() + 5
+                        while page.locator('.card').count() == n and time.time() < end:
+                            page.wait_for_timeout(50)
+
+                for tab in ('question', 'review'):
+                    for half in ('', '/later'):
+                        open_half(f'#/list/{tab}{half}')
+                        g = gaps()
+                        check(page, len(g) >= 2 and len({(x[1], x[2]) for x in g}) == 1,
+                              f'{tab}{half or " now"}: Later button at the same bottom-right spot on every card {g}', failures)
+                        if not half:
+                            move_all(f'#/list/{tab}')
+                    move_all(f'#/list/{tab}/later')                 # back as it was
+
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
                 page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")

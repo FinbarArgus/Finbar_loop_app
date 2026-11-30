@@ -243,6 +243,8 @@ a.alink { text-decoration: none; padding: 4px 8px; border-radius: 6px; backgroun
 .laterbtn.on { color: var(--accent); border-color: var(--accent); }
 /* Hover and keyboard focus: the dropzone's highlight (accent border and text on the soft fill) */
 .laterbtn { cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+/* On a card it sits at the bottom right, also when a long sender line wraps it onto a line of its own */
+.card .laterbtn { margin-left: auto; }
 .laterbtn:hover, .laterbtn:focus-visible { border-color: var(--accent); color: var(--accent); background: var(--soft); }
 .laterbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .notice { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: min(92vw, 520px); z-index: 50;
