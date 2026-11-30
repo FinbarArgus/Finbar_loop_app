@@ -449,7 +449,7 @@ def run(loop_bin, graph, shots):
                 page.goto(base + '#/item/Q-0001')
                 page.locator('.item-head .laterbtn', has_text='Later').click()
                 page.wait_for_selector('.item-head .laterbtn.on >> text=Move to Now')
-                check(page, page.locator('.navrow .back').inner_text() == '← Questions', 'its page goes back to the list it came from', failures)
+                check(page, page.locator('.item-head .navrow .back').inner_text() == '← Questions', 'its page goes back to the list it came from', failures)
                 page.goto(base + '#/list/question/later')
                 page.wait_for_selector('.halves a.on >> text=Later')
                 check(page, halves() == ['Now1', 'Later21'] and page.locator('.halves .nb').inner_text() == '1'
@@ -726,7 +726,7 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.question .qtitle')
                 cards = page.locator('.question')
                 check(page, cards.count() == 2, 'batch: a card per question', failures)
-                check(page, page.locator('.navrow a.next').count() == 1, 'Next in the header', failures)
+                check(page, page.locator('.item-head .navrow a.next').count() == 1, 'Next in the header', failures)
                 cards.nth(0).locator('.qnote').fill('coarse is fine for the test')
                 cards.nth(1).locator('.choice-btn', has_text='explicit').click()
                 check(page, page.locator('.question details.detail[open]').count() == 0, 'batch: detail boxes start closed', failures)
@@ -811,17 +811,27 @@ def run(loop_bin, graph, shots):
                 # Back from an item goes to the view it was opened from (its board tab, Status), not the default tab; an item
                 # opened straight from a link goes back to its own board tab.
                 def back():
-                    page.wait_for_selector('.navrow a.back')
-                    b = page.locator('.navrow a.back')
+                    page.wait_for_selector('.item-head .navrow a.back')
+                    b = page.locator('.item-head .navrow a.back')
                     return b.inner_text(), b.get_attribute('href')
                 page.goto(base + '#/list/review')
                 page.locator('.cards .card').first.click()
                 got = back()
                 content_item = page.url
-                page.locator('.navrow a.back').click()
+                page.locator('.item-head .navrow a.back').click()
                 page.wait_for_selector('.tabs a.on')
                 check(page, got == ('← Review', '#/list/review') and page.locator('.tabs a.on').inner_text().startswith('Review'),
                       f'Back from a Review entry returns to Review {got}', failures)
+                # T-0292: the same Back (and Next) at the bottom of the page, after the answer box.
+                page.goto(content_item)
+                foot = page.locator('#main .footnav a.back')
+                foot.wait_for()
+                last = page.locator('#main > *').last.get_attribute('class')
+                bottom = (foot.inner_text(), foot.get_attribute('href'))
+                foot.click()
+                page.wait_for_selector('.tabs a.on')
+                check(page, bottom == got and 'footnav' in (last or '') and page.locator('.tabs a.on').inner_text().startswith('Review'),
+                      f'Back at the bottom too, after the answer box, and it returns to Review {bottom} {last!r}', failures)
                 page.goto(base + '#/status')
                 page.locator('.agent', has_text='HIGH-session-a').locator('.alinks a', has_text='Q-0001').first.click()
                 got = back()

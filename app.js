@@ -735,8 +735,11 @@
       : qs.length ? null : detailBox(id, {}, 'More detail before you review?');
     const perm = isPermission(it) ? permissionBar(it, async () => { if (refreshItem) await refreshItem(); }) : null;
     // Content first; the PR rows to approve sit at the bottom, just above the overall verdict.
+    // The same way back (and Next) at the bottom, so a long page needs no scroll back up.
+    const foot = el('div', { class: 'navrow footnav' }, el('a', { href: backOf(row).hash, class: 'back' }, `← ${backOf(row).label}`),
+      el('span', { class: 'grow' }), nextLink(id, 'Next'));
     main().replaceChildren(head, body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '',
-      ...(bundlePanel ? [bundlePanel] : []), answerPanel);
+      ...(bundlePanel ? [bundlePanel] : []), answerPanel, foot);
     requestAnimationFrame(() => window.LoopRender.fitWide(main()));
     let sig = JSON.stringify([it.details, it.forwarded]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
     const check = async (force) => {
