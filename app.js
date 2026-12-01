@@ -2447,10 +2447,11 @@
     };
     for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) view.addEventListener(t, touch, { passive: false });
     // A young tree's papers are a few pixels wide on screen: the nearest tree target within REACH px (a finger's or
-    // a pointer's width) is picked, over the farm's. The young tree's marker keeps its own tap (it zooms to the tree).
+    // a pointer's width) is picked, over the farm's and the sky's (the sun's tap box, with its cloud, can reach the
+    // tree's side). The young tree's marker keeps its own tap (it zooms to the tree).
     const pick = (ev) => {
       const direct = ev.target.closest('[data-k]');
-      if (direct && (direct.dataset.k === 'sprout' || direct.dataset.k === 'sky' || direct.closest('.tree'))) return direct;
+      if (direct && (direct.dataset.k === 'sprout' || direct.closest('.tree'))) return direct;
       const reach = ev.pointerType === 'mouse' ? 12 : 22;
       let best = null, bd = reach;
       svgEl.querySelectorAll('.tree .hits [data-k]').forEach((n) => {
