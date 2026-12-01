@@ -344,22 +344,28 @@
     return box;
   }
 
-  // Numbered steps of a derivation: each with its maths, labelled fields and an "I understand this" tick.
-  const STEP_FIELDS = [['what', 'What happens'], ['why', 'Why it is allowed'], ['ref', 'Where'], ['lean', 'Lean']];
+  // Numbered steps: a derivation (maths, labelled fields, an "I understand this step" tick) or, with "kind": "check",
+  // how to check a PR in an app (what to do, what you should see, a "Done" tick).
+  const STEP_KINDS = {
+    proof: { fields: [['what', 'What happens'], ['why', 'Why it is allowed'], ['ref', 'Where'], ['lean', 'Lean']],
+             tick: ' I understand this step', count: 'understood' },
+    check: { fields: [['do', 'Do'], ['see', 'You should see'], ['ref', 'Where']], tick: ' Done', count: 'done' },
+  };
   function steps(b, ctx) {
+    const kind = STEP_KINDS[b.kind] || STEP_KINDS.proof;
     const key = 'steps:' + (b.id || b.title || '') + ':' + (b.steps || []).length;
     const ticks = ctx.store.get(key) || {};
     const count = el('span', { class: 'who' });
-    const update = () => { count.textContent = `${Object.values(ticks).filter(Boolean).length} of ${(b.steps || []).length} understood`; };
+    const update = () => { count.textContent = `${Object.values(ticks).filter(Boolean).length} of ${(b.steps || []).length} ${kind.count}`; };
     const list = el('ol', { class: 'steps' }, (b.steps || []).map((st, k) => {
       const cb = el('input', { type: 'checkbox', onchange: () => { ticks[k] = cb.checked; ctx.store.set(key, ticks); card.classList.toggle('done', cb.checked); update(); } });
       cb.checked = !!ticks[k];
       const card = el('li', { class: 'step' + (cb.checked ? ' done' : '') },
         el('div', { class: 'snum' }, `Step ${k + 1}`, st.label ? el('span', { html: ' · ' + inline(st.label) }) : null),
         st.math ? el('div', { class: 'math mathscroll', html: math(st.math, true) }) : null,
-        ...STEP_FIELDS.filter(([f]) => st[f]).map(([f, label]) => el('div', { class: 'sfield' },
+        ...kind.fields.filter(([f]) => st[f]).map(([f, label]) => el('div', { class: 'sfield' },
           el('div', { class: 'slabel' }, label), el('div', { class: 'md', html: md(st[f]) }))),
-        el('label', { class: 'stick' }, cb, ' I understand this step'));
+        el('label', { class: 'stick' }, cb, kind.tick));
       return card;
     }));
     update();
