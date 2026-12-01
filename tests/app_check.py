@@ -512,6 +512,89 @@ def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """The Issues tab beside Questions and Review: needs-review issues count red on the tab and come first; a choice is
+    saved as issue_requests/<stamp>.json and the issue stops counting red. The triage owl sits at the Tree's right edge
+    and its tap shows the counts with a link to the tab."""
+    (tmp / 'issues').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'issues', None)
+    owl = 'issue-triage-owl-rhs-tree'
+    row = lambda repo_, n, title, triage, nr=False, easy=False, note=None: {
+        'key': f'{repo_}#{n}', 'repo': repo_, 'gh': f'o/{repo_}', 'number': n, 'title': title,
+        'url': f'https://github.com/o/{repo_}/issues/{n}', 'author': 'someone', 'created': '2026-11-20T00:00:00Z',
+        'updated': '2026-11-21T00:00:00Z', 'comments': 0, 'labels': [], 'triage': triage, 'needs_review': nr, 'easy': easy,
+        'note': note, 'finbar_note': None, 'decided_by': None}
+    rows = [row('CA', 600, 'Remove the pulmonary circuit added when the heart has one output', 'v1.0.0', nr=True,
+                note='Changes existing models: your call'),
+            row('CA', 514, 'Invalid escape sequence', 'next', easy=True, note='One-character fix'),
+            row('CUFLynx', 435, 'Update all uses of actions in workflows', 'next', easy=True),
+            row('CUFLynx', 406, 'Create an MCP server', 'v2.0.0'),
+            row('CUFLynx', 999, 'A brand new issue', None, nr=True)]
+    (repo / 'state').mkdir(exist_ok=True)
+    (repo / 'state' / 'issues.json').write_text(json.dumps({
+        'generated': '2026-12-01T10:00:00+13:00', 'fetched': '2026-12-01T10:00:00+13:00', 'owner': owl,
+        'repos': {'CA': 'o/CA', 'CUFLynx': 'o/CUFLynx'},
+        'counts': {'open': 5, 'needs_review': 2, 'untriaged': 1, 'next': 2, 'later': 2, 'easy': 2}, 'issues': rows}))
+    stp = repo / 'state' / 'status.json'
+    st = json.loads(stp.read_text()) if stp.exists() else {'generated': '2026-12-01T10:00:00+13:00', 'usage': {}, 'agents': []}
+    st['agents'] = [*st.get('agents', []), {'name': owl, 'job': 'owl1', 'state': 'working', 'running': True, 'items': 0,
+                                            'updated': '2026-12-01T09:00:00+13:00'}]
+    stp.write_text(json.dumps(st))
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/question')
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector('.tabs a.tissues')
+    tab = page.locator('.tabs a.tissues')
+    names = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => a.className.split(' ')[0] || a.getAttribute('href'))")
+    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '5' and names[-1] == 'tissues'
+          and page.evaluate("document.querySelector('.tabs a.tissues').getBoundingClientRect().right <= innerWidth"),
+          f'Issues: a tab after Questions and Review, 5 open with 2 in red, all on screen ({names})', failures)
+    tab.click()
+    page.wait_for_selector('section.card.issue')
+    keys = page.evaluate("[...document.querySelectorAll('section.card.issue')].map((c) => c.dataset.issue)")
+    check(page, keys == ['CA#600', 'CUFLynx#999'] and page.locator('.switch button.on').inner_text().startswith('Needs review'),
+          f'Issues: opens on Needs review, those two only ({keys})', failures)
+    card = page.locator('section.card.issue[data-issue="CA#600"]')
+    check(page, 'v1.0.0' in card.inner_text() and 'your call' in card.inner_text()
+          and card.locator('a.ititle').get_attribute('href') == 'https://github.com/o/CA/issues/600',
+          'Issues: a card shows the triage, the owl\'s note and links the GitHub issue', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-issues.png', full_page=True)
+    card.locator('button >> text=Decide…').click()
+    card.locator('.idecide button[data-v="next"]').click()
+    card.locator('.idecide textarea').fill('do it in 0.8.1')
+    card.locator('.idecide button.isend').click()
+    page.wait_for_selector('.tabs a.tissues .nb >> text=1')
+    sent = [json.loads(f.read_text()) for f in sorted((repo / 'issue_requests').glob('*.json'))]
+    check(page, len(sent) == 1 and sent[0]['issue'] == 'CA#600' and sent[0]['triage'] == 'next' and sent[0]['reviewed']
+          and sent[0]['text'] == 'do it in 0.8.1',
+          f'Issues: Send saves the choice for the ledger and the red count drops to 1 ({sent})', failures)
+    page.goto(base + '#/issues/all')
+    page.wait_for_selector('h3.irepo')
+    check(page, page.locator('section.card.issue').count() == 5 and page.locator('h3.irepo').count() == 2,
+          'Issues: All lists every issue, grouped by repo', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Issues: no sideways scroll', failures)
+    page.goto(base + '#/tree')
+    page.wait_for_selector('svg .owl')
+    box = page.evaluate("(() => { const o = document.querySelector('svg .owl').getBoundingClientRect();"
+                        " const hits = [...document.querySelectorAll('[data-k=hill], [data-k=food]')].map((h) => h.getBoundingClientRect().right);"
+                        " return {o: o.left, farm: Math.max(...hits)}; })()")
+    check(page, box['o'] >= box['farm'], f'Tree: the owl stands right of every anthill and the food ({box})', failures)
+    page.locator('[data-k="owl"]').dispatch_event('click')
+    page.wait_for_selector('.owlissues')
+    info = page.locator('.owlissues').inner_text()
+    check(page, '2 need your review' in info or '1 need your review' in info, f'Tree: the owl\'s tap shows the counts ({info})', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-tree-owl.png')
+    check(page, not errors, f'Issues: no page errors {errors}', failures)
+    ctx.close()
+
+
 def run(loop_bin, graph, shots):
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as t:
@@ -2251,6 +2334,7 @@ def run(loop_bin, graph, shots):
                 check_file_links(browser, base, repo, vp, label, failures)
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
             page = ctx.new_page()

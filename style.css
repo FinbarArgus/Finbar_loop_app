@@ -442,6 +442,10 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
   .meta a { padding: 4px 6px; font-size: 13px; }
   .tabs .wide { display: none; }
   .tabs .narrow { display: inline; }
+  .tabs { gap: 3px; }                      /* Perm, Questions, Review and Issues fit a phone's width */
+  .tabs a { padding: 7px 7px; font-size: 14px; }
+  .tabs .n, .tabs .nb { margin-left: 4px; }
+  .tabs .tissues .n { display: none; }     /* its red needs-review count stays */
 }
 
 /* The ant farm under the tree: every agent as an anthill */
@@ -570,3 +574,14 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .aboutlink { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 15px; text-decoration: none; }
 .aboutlink b { color: var(--accent); }
 .asked-after { margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+
+/* Issues tab: GitHub issues the triage owl sorts (app.js showIssues). */
+.card.issue.blocking { border-left: 4px solid var(--high); }
+.card.issue .ititle { display: block; font-weight: 600; margin: 4px 0; color: inherit; overflow-wrap: anywhere; }
+.cards.issues .irepo { margin: 14px 0 4px; font-size: 15px; }
+.cards.issues .irepo .n, .tabs .tissues .n { margin-left: 4px; color: var(--muted); font-weight: 400; }
+.badge.itriage.t-next { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); font-weight: 600; }
+.badge.itriage.t-later { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
+.badge.itriage.t-none { background: color-mix(in srgb, var(--ask) 22%, transparent); color: var(--ask); font-weight: 600; }
+.idecide { margin-top: 6px; } .idecide textarea { width: 100%; box-sizing: border-box; margin: 6px 0; }
+.idecide .switch button.cur { outline: 1px dashed var(--muted); }

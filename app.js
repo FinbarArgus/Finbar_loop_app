@@ -632,7 +632,8 @@
     return el('nav', { class: 'tabs' }, perm, ...SECTIONS.map(([k, label]) => el('a', {
       href: `#/list/${k}`, class: k === tab ? 'on' : '',
     }, label, el('span', { class: 'n' }, String(groups[k].length)),
-    nblockIn(groups, k) ? el('span', { class: 'nb', title: 'blocking' }, String(nblockIn(groups, k))) : null)));
+    nblockIn(groups, k) ? el('span', { class: 'nb', title: 'blocking' }, String(nblockIn(groups, k))) : null)),
+    issuesTab(tab));
   }
 
   // A tab's Now / Sending / Later row. Later shows how many of its items block, so nothing blocking is set aside
@@ -665,7 +666,7 @@
     const here = { now: groups, later: laterGroups, sending: sendingGroups }[half];
     if (!local) {
       await useTree();
-      lastWaiting = await permissionWaiting().catch(() => null);
+      [lastWaiting] = await Promise.all([permissionWaiting().catch(() => null), loadIssues()]);
     }
     const waiting = lastWaiting;
     const label = SECTIONS.find(([k]) => k === tab)[1];
@@ -805,7 +806,7 @@
   // Where an item page's back links go: the last view shown that is not an item (a board tab, Permission, Status, Manual,
   // the Tree), set by route() and showList(). An item opened straight from a link goes back to its own board tab.
   let backTo = null;
-  const VIEW_NAMES = { permission: 'Permission', status: 'Status', manual: 'Manual', tree: 'Tree' };
+  const VIEW_NAMES = { permission: 'Permission', issues: 'Issues', status: 'Status', manual: 'Manual', tree: 'Tree' };
   function backOf(row) {
     if (backTo) return backTo;
     const tab = SECTIONS.find(([k]) => k === sectionOf(row));
@@ -1337,8 +1338,115 @@
     return { st, items, guards, dialogs, n: items.length + guards.length + dialogs.length };
   }
 
+  // ------------------------------------------------------------ Issues tab
+  // GitHub issues of the repos the triage owl watches (state/issues.json, written by `loop issues sync`): each triaged as
+  // next release, later or a version, with easy and needs-review flags. Needs-review issues count red, like blocking
+  // items. Finbar's choice on an issue (a version, Reviewed, a note) is saved as issue_requests/<stamp>.json; the ledger
+  // applies it within two minutes and tells the owl. Until then the issue shows "sent" and no longer counts red.
+  let issuesDoc = null;
+  async function loadIssues() {
+    if (!tree.paths.has('state/issues.json')) { issuesDoc = null; return null; }
+    issuesDoc = await getJSON('state/issues.json').catch(() => issuesDoc);
+    return issuesDoc;
+  }
+  const issueSent = new Map();          // issue key -> {at}: sent from this device, not yet applied by the ledger
+  const issuePending = (r) => issueSent.has(r.key) && !(r.decided_by === 'Finbar' && issuesDoc.generated >= issueSent.get(r.key).at);
+  const issueRed = (r) => r.needs_review && !issuePending(r);
+  function issuesTab(tab) {
+    const rows = (issuesDoc && issuesDoc.issues) || null;
+    if (!rows && tab !== 'issues') return null;
+    const nr = (rows || []).filter(issueRed).length;
+    return el('a', { href: '#/issues', class: 'tissues' + (tab === 'issues' ? ' on' : '') }, 'Issues',
+      el('span', { class: 'n' }, String((rows || []).length)),
+      nr ? el('span', { class: 'nb', title: 'need your review' }, String(nr)) : null);
+  }
+  const TRIAGE_TEXT = (t) => (t == null ? 'untriaged' : t === 'next' ? 'next release' : t);
+  const ISSUE_FILTERS = {
+    review: ['Needs review', issueRed],
+    untriaged: ['Untriaged', (r) => r.triage == null],
+    next: ['Next release', (r) => r.triage === 'next'],
+    later: ['Later', (r) => r.triage != null && r.triage !== 'next'],
+    easy: ['Easy', (r) => r.easy],
+    all: ['All', () => true],
+  };
+  async function showIssues(filter) {
+    await Promise.all([useTree(), refreshIndex()]);
+    await loadIssues();
+    const rows = (issuesDoc && issuesDoc.issues) || [];
+    for (const r of rows) if (issueSent.has(r.key) && !issuePending(r)) issueSent.delete(r.key);
+    filter = ISSUE_FILTERS[filter] ? filter : rows.some(issueRed) ? 'review' : 'all';
+    backTo = { hash: `#/issues/${filter}`, label: 'Issues' };
+    const sw = el('div', { class: 'switch wrap' }, Object.entries(ISSUE_FILTERS).map(([k, [label, fn]]) =>
+      el('button', { class: k === filter ? 'on' : '', onclick: () => { location.hash = `#/issues/${k}`; } },
+        `${label} (${rows.filter(fn).length})`)));
+    const shown = rows.filter(ISSUE_FILTERS[filter][1]);
+    const list = el('div', { class: 'cards issues' });
+    for (const repo of [...new Set(shown.map((r) => r.repo))]) {
+      const mine = shown.filter((r) => r.repo === repo);
+      list.append(el('h3', { class: 'irepo' }, repo, ' ', el('span', { class: 'n' }, String(mine.length))));
+      mine.forEach((r) => list.append(issueCard(r)));
+    }
+    if (!shown.length) {
+      list.append(el('p', { class: 'empty' }, rows.length ? `No issues: ${ISSUE_FILTERS[filter][0].toLowerCase()}.`
+        : 'No issues synced yet: the triage owl writes them with loop issues sync.'));
+    }
+    main().replaceChildren(boardTabs('issues', boardGroups(), lastWaiting ? lastWaiting.n : 0), sw, list,
+      issuesDoc ? el('p', { class: 'foot' }, `From GitHub ${new Date(issuesDoc.fetched || issuesDoc.generated).toLocaleString()}`) : null);
+    setPoll(async () => {
+      const before = tree.root;
+      await loadTree();
+      if (tree.root !== before && location.hash.startsWith('#/issues')) await showIssues(filter);
+    }, 60_000);
+  }
+  // One issue: its title (a link to GitHub), triage, flags and the owl's note; "Decide…" opens the choices.
+  function issueCard(r) {
+    const sent = issuePending(r);
+    const box = el('div', { class: 'idecide', hidden: true });
+    fillDecide(box, r);
+    return el('section', { class: 'card issue' + (issueRed(r) ? ' blocking' : ''), 'data-issue': r.key },
+      el('div', { class: 'arow' }, el('span', { class: 'id' }, `#${r.number}`),
+        el('span', { class: `badge itriage t-${r.triage == null ? 'none' : r.triage === 'next' ? 'next' : 'later'}` }, TRIAGE_TEXT(r.triage)),
+        issueRed(r) ? el('span', { class: 'badge block' }, 'needs review') : null,
+        r.easy ? el('span', { class: 'badge kind' }, 'easy') : null,
+        sent ? el('span', { class: 'badge kind' }, 'sent') : null,
+        el('span', { class: 'grow' }), el('span', { class: 'who' }, `${r.author} · ${age(r.created)}`)),
+      el('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'ititle' }, r.title),
+      r.note ? el('div', { class: 'awhy' }, r.note) : null,
+      r.finbar_note ? el('div', { class: 'who' }, `You: ${r.finbar_note}`) : null,
+      el('div', { class: 'row' }, el('button', { class: 'ghost', onclick: () => { box.hidden = !box.hidden; } }, 'Decide…')),
+      box);
+  }
+  // Next release, a later version (the versions in use in this repo, plus Later), or Reviewed; a note for the owl.
+  function fillDecide(box, r) {
+    const versions = [...new Set(((issuesDoc && issuesDoc.issues) || []).filter((x) => x.repo === r.repo)
+      .map((x) => x.triage).filter((t) => t && t !== 'next' && t !== 'later'))].sort();
+    let pick = null;
+    const msg = el('div', { class: 'status' });
+    const opts = el('div', { class: 'switch wrap' }, [['next', 'Next release'], ...versions.map((v) => [v, v]), ['later', 'Later'],
+      ['reviewed', 'Reviewed, keep as is']].map(([v, label]) => el('button', {
+      class: v === r.triage ? 'cur' : '', 'data-v': v,
+      onclick: (e) => { pick = v; [...opts.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); },
+    }, label)));
+    const text = el('textarea', { rows: 2, placeholder: 'A note for the owl (optional): "do it now", "close it", "ask Mohammad".' });
+    const go = el('button', { class: 'isend', onclick: async () => {
+      if (!pick && !text.value.trim()) { msg.textContent = 'Choose an option or write a note first.'; return; }
+      go.disabled = true;
+      msg.textContent = 'Sending…';
+      const at = new Date().toISOString();
+      const body = { issue: r.key, url: r.url, at, ...(pick && pick !== 'reviewed' ? { triage: pick } : {}),
+        ...(pick ? { reviewed: true } : {}), ...(text.value.trim() ? { text: text.value.trim() } : {}) };
+      const ok = await put(`issue_requests/${stamp()}.json`, new TextEncoder().encode(JSON.stringify(body, null, 1)), `issue ${r.key}`);
+      if (!ok) { msg.textContent = 'Not sent: GitHub refused the write. Try again.'; go.disabled = false; return; }
+      issueSent.set(r.key, { at });
+      msg.textContent = 'Sent: the ledger applies it within two minutes and tells the owl.';
+      setTimeout(() => { if (location.hash.startsWith('#/issues')) showIssues(location.hash.split('/')[2]); }, 1200);
+    } }, 'Send');
+    box.append(opts, text, el('div', { class: 'row' }, go), msg);
+  }
+
   async function showPermission() {
     await Promise.all([useTree(), refreshIndex()]);
+    await loadIssues();
     const { st, items, guards, dialogs } = await permissionWaiting();
     const itemCard = (it) => el('section', { class: 'status-card permwait', 'data-item': it.id },
       el('div', { class: 'arow' }, el('span', { class: 'badge perm' }, 'prompt'), roleDot(it.from.name), el('b', {}, it.from.name),
@@ -2138,6 +2246,21 @@
       doing.length ? el('div', { class: 'alinks' }, 'Doing: ', doing.map((t) => `${t.id} ${t.title}`).join('; ')) : null,
       a.updated ? el('div', { class: 'who' }, `last active ${age(a.updated)} ago`) : null);
   }
+  // The triage owl (anthills.js L.owl): what it is, the Issues tab's counts, its open entries and tasks under way.
+  function owlInfo(ow) {
+    const a = ow.agent, c = (issuesDoc && issuesDoc.counts) || {};
+    const doing = allTasks.filter((t) => t.for === a.name && t.status === 'doing');
+    const mine = index.items.filter((it) => it.from && it.from.name === a.name && isOpen(it));
+    const link = (it) => el('a', { href: `#/item/${it.id}`, class: 'alink' + (it.blocking_now ? ' blocking' : '') }, el('b', {}, it.id), ` ${(it.title || '').slice(0, 80)}`);
+    return el('div', {},
+      el('div', { class: 'arow' }, el('b', {}, a.name), a.state ? el('span', { class: `badge hmood ${H.moodOf(a)}` }, MOOD_TEXT[H.moodOf(a)]) : null,
+        el('span', { class: 'who' }, ' · the triage owl: sorts GitHub issues into the next release or a later version')),
+      el('div', { class: 'alinks owlissues' }, el('a', { href: '#/issues', class: 'alink' + (c.needs_review ? ' blocking' : '') },
+        issuesDoc ? `${c.needs_review || 0} need your review, ${c.untriaged || 0} untriaged, ${c.open || 0} open` : 'No issues synced yet'), ' · Issues tab'),
+      mine.length ? el('div', { class: 'alinks' }, 'Open entries: ', ...mine.map(link)) : null,
+      doing.length ? el('div', { class: 'alinks' }, 'Doing: ', doing.map((t) => `${t.id} ${t.title}`).join('; ')) : null,
+      a.updated ? el('div', { class: 'who' }, `last active ${age(a.updated)} ago`) : null);
+  }
   // When the beetle has moved to another session since this device last drew it (loop.tree.beetle: {at, x}), it
   // walks along the gallery from there (4 blocks a second, facing its way).
   function walkBeetle(view) {
@@ -2367,7 +2490,7 @@
     const [st, msgs, gu] = await Promise.all([has('state/status.json') ? getJSON('state/status.json').catch(() => null) : null,
       has('state/messages.json') ? getJSON('state/messages.json').catch(() => null) : null,
       has('state/usage.json') ? getJSON('state/usage.json').catch(() => null) : null,
-      index.items.length ? null : refreshIndex(), loadMine()]);
+      index.items.length ? null : refreshIndex(), loadMine(), loadIssues()]);
     lastStatus = st;
     const agents = (st && st.agents) || [];
     const state = growthState();
@@ -2407,7 +2530,7 @@
       const k = t.dataset.k, i = t.dataset.i;
       const tree_ = ['seg', 'branch', 'creature', 'bird'].includes(k);
       const body = k === 'sky' ? skyInfo() : tree_ ? growthInfo(state, k, i, t.dataset.b)
-        : k === 'path' ? pathInfo(L.paths[+i]) : k === 'beetle' ? beetleInfo(L.beetle) : k === 'badger' ? badgerInfo(L.badger) : k === 'food' ? focusInfo(L.hills[+i]) : k === 'hill' ? hillInfo(L.hills[+i], L, !!tapped) : null;
+        : k === 'path' ? pathInfo(L.paths[+i]) : k === 'beetle' ? beetleInfo(L.beetle) : k === 'badger' ? badgerInfo(L.badger) : k === 'owl' ? owlInfo(L.owl) : k === 'food' ? focusInfo(L.hills[+i]) : k === 'hill' ? hillInfo(L.hills[+i], L, !!tapped) : null;
       if (!body) return;
       shown = t; pinned = !!tapped;
       viewer.view.querySelectorAll('.hits .on').forEach((n) => n.classList.remove('on'));
@@ -2440,6 +2563,7 @@
       el('span', {}, el('b', {}, '!'), ' idle with work: a task to do, neither working nor blocked (the maintainer is told)'),
       L.beetle ? el('span', {}, el('b', {}, 'Beetle'), ' the maintainer, underground at the session it is working with') : null,
       L.badger ? el('span', {}, el('b', {}, 'Badger'), ' GOD, at the left: its profile of the agent setup and its questions') : null,
+      L.owl ? el('span', {}, el('b', {}, 'Owl'), ' the issue triage agent, at the right: GitHub issues to triage and those needing your review') : null,
       el('span', {}, el('b', {}, 'Birds'), ' deadlines: nearer and bigger as they come due; a passed one is a crow in the tree'),
       el('span', {}, el('b', {}, 'Sun'), ` weekly usage, rising at 0% on the left and setting at ${SC.SUN_PCT}% on the right`),
       night ? el('span', {}, el('b', {}, 'Night'), sky.held ? ' usage held until the reset: z\'s asleep; an urgent message wakes its agent'
@@ -2568,6 +2692,7 @@
       else if (h[0] === 'status') await showStatus();
       else if (h[0] === 'tasks') await showTasks();
       else if (h[0] === 'permission') await showPermission();
+      else if (h[0] === 'issues') await showIssues(h[1]);
       else if (h[0] === 'manual') await showMine(h[1]);
       else if (h[0] === 'tree') await showTree();
       else if (h[0] === 'settings') showSettings();

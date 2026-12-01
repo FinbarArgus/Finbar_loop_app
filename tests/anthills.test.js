@@ -230,6 +230,28 @@ test('GOD is a badger on the surface at the farm\'s left edge, not an anthill, w
   assert.ok(!H.isGod('Goddard') && !H.isGod('MED-god'), 'only GOD or god-...');
 });
 
+test('the triage owl sits on the surface at the farm\'s right edge, not an anthill, with no tunnels; the farm widens by its strip', () => {
+  const O = 'issue-triage-owl-rhs-tree';
+  const agents = [...AGENTS, ag(O, 'working', 2e6), ag('GOD', 'stalled', 7e6)];
+  const msgs = { ...MSGS, pairs: [...MSGS.pairs, { a: O, b: 'LOOP', count: 3, last: '2026-12-01T05:00:00Z' }] };
+  const L = H.layout(agents, { messages: msgs }), A = H.layout([...AGENTS, ag('GOD', 'stalled', 7e6)], { messages: MSGS });
+  assert.ok(!L.hills.some((h) => h.name === O), 'no anthill');
+  assert.ok(!L.paths.some((p) => p.a === O || p.b === O), 'no tunnels');
+  assert.equal(L.owl.agent.name, O, 'its status row, for the tap');
+  assert.equal(L.owl.y, L.surface);
+  assert.ok(L.opad > 0 && L.width === A.width + L.opad, 'the farm widens by the strip');
+  assert.equal(L.food.cx, A.food.cx, 'nothing else moves');
+  const right = Math.max(...L.hills.filter((h) => h.kind === 'home').map((h) => h.mound.x0 + h.mound.w));
+  assert.ok(L.owl.x - 2.4 * L.owl.k > right && L.owl.x + 2.4 * L.owl.k < L.width, 'between the last anthill and the right edge');
+  assert.ok(L.badger.x < L.food.cx && L.owl.x > L.food.cx, 'badger left, owl right');
+  const s = H.svg(agents, { messages: msgs });
+  assert.match(s, /<g class="owl" /);
+  assert.match(s, /data-k="owl"/);
+  assert.doesNotMatch(H.svg(agents, { mini: true }), /data-k="owl"/, 'no tap target in the mini farm');
+  assert.ok(!H.layout(AGENTS).owl && H.layout(AGENTS).opad === 0, 'without the owl: no owl, no strip');
+  assert.ok(H.isOwl('owl') && H.isOwl('LOW-owl') && !H.isOwl('bowling') && !H.isOwl('MED-issues'), 'issue-triage... or the word owl');
+});
+
 test('godEntries: GOD\'s latest profile, its open questions and its other open content, newest first', () => {
   const it = (id, kind, from, title, status = 'open', created = '2026-11-27T10:00', category = kind === 'question' ? null : 'content') =>
     ({ id, kind, from: { name: from, job: null }, title, status, created, category });

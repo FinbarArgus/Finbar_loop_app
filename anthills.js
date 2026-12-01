@@ -11,6 +11,7 @@
 // session has stalled or stopped. Working sessions have ants walking from their home up to the surface. The
 // maintainer is a dung beetle underground, under the hill of the session it is working with (status.json usage.maintainer).
 // GOD, the session that profiles the agent setup, is a badger with a notepad on the surface at the farm's left edge.
+// The issue triage session is an owl on a stump with its list of issues, on the surface at the farm's right edge.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -86,6 +87,7 @@
     beetle: '#2b5a4c', beetleLine: '#0f2a22', beetleSheen: '#a6e0b4', beetleLeg: '#1a1410', dung: '#7a5a34', dungDark: '#5a4024',
     badger: '#8b8984', badgerBack: '#6c6a66', badgerDark: '#24201c', badgerWhite: '#f4f1ea', paper: '#fbf6e4', paperLine: '#8fb3d9',
     pencil: '#e8b13a',
+    owl: '#9a7650', owlBack: '#6e5236', owlFace: '#e9d8b8', owlEye: '#f2c14e', owlDark: '#2a1f16', stump: '#6b4f33', stumpTop: '#b8956b',
   };
 
   // An anthome's design, fixed by its name.
@@ -127,6 +129,9 @@
   const BADGER_ROOM = 11;   // blocks of surface (before the badger's scale) added at the farm's left edge for GOD's badger
   // GOD: the session that profiles the agent setup (Finbar, 2026-11-27), named GOD or god-...
   const isGod = (name) => /^god\b/i.test(String(name || ''));
+  const OWL_ROOM = 9;       // blocks of surface (before the owl's scale) added at the farm's right edge for the triage owl
+  // The issue triage session (Finbar, 2026-12-01): its name starts issue-triage or has the word owl.
+  const isOwl = (name) => /^issue-triage|(^|[-_ ])owl([-_ ]|$)/i.test(String(name || ''));
 
   // agents (status.json agents[]) -> {width, height, surface, food, hills, paths}. hills[0] is LOOP (the food;
   // kind: 'food') when it is in the status; each other hill (kind: 'home') has its agent, role, size, mood, design,
@@ -147,14 +152,17 @@
   // status row, or {name}), at, why, since, source}.
   // GOD (isGod) is no anthill either, and its tunnels are not drawn: the farm gains BADGER_ROOM * k blocks at its left
   // edge and L.badger is its badger there, on the surface: {x, y, k, agent (its status row)}.
+  // The triage owl (isOwl) likewise: the farm gains OWL_ROOM * k blocks at its right edge (L.opad) and L.owl is its owl
+  // there, on the surface: {x, y, k, agent}.
   function layout(agents, opts = {}) {
     const mt = opts.maintainer && opts.maintainer.name ? opts.maintainer : null;
     const god = (agents || []).find((a) => a && isGod(a.name)) || null;
-    const apart = (n) => (mt && n === mt.name) || isGod(n);         // drawn on their own, not as anthills
+    const owl = (agents || []).find((a) => a && isOwl(a.name)) || null;
+    const apart = (n) => (mt && n === mt.name) || isGod(n) || isOwl(n);         // drawn on their own, not as anthills
     const all = (agents || []).filter((a) => a && a.name && !apart(a.name));
     const woken = new Set((opts.night && opts.night.woken) || []);
     const known = new Set(all.map((a) => a.name));
-    if (opts.messages && (mt || (opts.messages.pairs || []).some((pr) => isGod(pr.a) || isGod(pr.b)))) {
+    if (opts.messages && (mt || (opts.messages.pairs || []).some((pr) => apart(pr.a) || apart(pr.b)))) {
       opts = { ...opts, messages: { ...opts.messages, pairs: (opts.messages.pairs || []).filter((pr) => !apart(pr.a) && !apart(pr.b)) } };
     }
     for (const pr of (opts.messages || {}).pairs || []) {
@@ -177,7 +185,8 @@
     const base = Math.max(48, FOOD + 2 * Math.max(right, left, 1) * COL + 2 * MARGIN);
     const bk = Math.max(1, (base + gap) / 100);                // the badger's scale, as the beetle's
     const pad = god ? Math.ceil(BADGER_ROOM * bk) : 0;        // the badger's strip at the left edge
-    const width = base + gap + pad;
+    const opad = owl ? Math.ceil(OWL_ROOM * bk) : 0;        // the owl's strip at the right edge
+    const width = base + gap + pad + opad;
     const fx = pad + base / 2, surface = SKY;
     const top0 = surface + HOME_TOP;
     const gallery = top0 + TIER + HOME_H + LABEL + 3;
@@ -220,7 +229,7 @@
         food: { x0: fx0, y0: Math.round(y0 + h) - 3, w: fw, h: 2 },
         trail: [{ x: x - w * 0.3, y: floor }, { x, y: floor }, ...shaft.slice().reverse()] });
     });
-    const L = { width, height, surface, gallery, food, hills: list, pad,
+    const L = { width, height, surface, gallery, food, hills: list, pad, opad,
       gap: gap ? { x0: fx + FOOD / 2, x1: fx + FOOD / 2 + gap, cx: fx + FOOD / 2 + gap / 2 } : null };
     L.paths = pathsOf(L, opts.messages);
     if (mt) {
@@ -231,6 +240,7 @@
         at: mt.at || null, why: mt.why || null, since: mt.since || null, source: mt.source || null };
     }
     if (god) L.badger = { x: pad * 0.6, y: surface, k: bk, agent: god };
+    if (owl) L.owl = { x: width - opad * 0.5, y: surface, k: bk, agent: owl };
     return L;
   }
 
@@ -489,6 +499,22 @@
     + `<path d="M3.65 -2.5 H4.75 M3.65 -2 H4.75 M3.65 -1.5 H4.5 M3.65 -1 H4.75 M3.65 -0.5 H4.3" stroke="${C.paperLine}" stroke-width="0.09"/></g>`
     + `<path d="M3.05 -1 L3.8 -0.5" stroke="${C.pencil}" stroke-width="0.2" stroke-linecap="round"/>`
     + `<circle cx="3" cy="-1" r="0.24" fill="${C.badgerDark}"/>`;
+  // The triage owl, facing left (towards the farm) on a stump on the surface (y = 0), with its list of issues pinned
+  // to the stump (about 4.6 x 6 blocks before its scale; x from -2.3 to 2.3, y from -6 to 0).
+  const OWL = `<path d="M-1.6 0 L-1.4 -1.9 L1.4 -1.9 L1.6 0 Z" fill="${C.stump}"/>`
+    + `<ellipse cx="0" cy="-1.9" rx="1.4" ry="0.3" fill="${C.stumpTop}"/>`
+    + `<g transform="rotate(4 -1.3 -1)"><rect x="-2.3" y="-1.75" width="1.25" height="1.55" rx="0.08" fill="${C.paper}" stroke="${C.owlBack}" stroke-width="0.06"/>`
+    + `<path d="M-2.1 -1.4 H-1.25 M-2.1 -1.05 H-1.25 M-2.1 -0.7 H-1.45" stroke="${C.paperLine}" stroke-width="0.08"/>`
+    + `<circle cx="-2.05" cy="-1.4" r="0.07" fill="${C.alert}"/></g>`
+    + `<ellipse cx="0.15" cy="-3.55" rx="1.25" ry="1.7" fill="${C.owl}"/>`
+    + `<path d="M0.55 -4.6 Q1.6 -3.4 1.05 -2.2 Q0.7 -3.3 0.55 -4.6 Z" fill="${C.owlBack}"/>`
+    + `<ellipse cx="-0.05" cy="-3.1" rx="0.75" ry="1" fill="${C.owlFace}" opacity="0.55"/>`
+    + `<path d="M-0.95 -5.05 L-0.85 -5.95 L-0.35 -5.2 Z M0.75 -5.05 L0.75 -5.95 L0.25 -5.2 Z" fill="${C.owlBack}"/>`
+    + `<ellipse cx="-0.1" cy="-4.6" rx="1.05" ry="0.72" fill="${C.owlFace}"/>`
+    + `<circle cx="-0.55" cy="-4.62" r="0.36" fill="${C.owlEye}"/><circle cx="0.35" cy="-4.62" r="0.36" fill="${C.owlEye}"/>`
+    + `<circle cx="-0.63" cy="-4.6" r="0.18" fill="${C.owlDark}"/><circle cx="0.27" cy="-4.6" r="0.18" fill="${C.owlDark}"/>`
+    + `<path d="M-0.25 -4.3 L-0.05 -4.3 L-0.15 -3.95 Z" fill="${C.pencil}"/>`
+    + `<path d="M-0.4 -1.95 v-0.25 M-0.25 -1.95 v-0.3 M0.35 -1.95 v-0.25 M0.5 -1.95 v-0.3" stroke="${C.pencil}" stroke-width="0.12" stroke-linecap="round"/>`;
   const SCALE = 0.75;
   // Ant transform: moved to p, turned to its heading, never upside down (mirrored when heading left).
   function antPose(p) {
@@ -600,13 +626,20 @@
       badger = `<g class="badger" transform="translate(${f(bd.x)} ${f(bd.y)}) scale(${f(bd.k)})">${BADGER}</g>`;
       if (!opts.mini) hits += `<rect data-k="badger" x="${f(bd.x - 3.5 * bd.k)}" y="${f(bd.y - 3.6 * bd.k)}" width="${f(8.6 * bd.k)}" height="${f(4 * bd.k)}"/>`;
     }
+    // The triage owl (L.owl): <g class="owl"> on the surface at the right edge; its tap target is data-k="owl".
+    let owlG = '';
+    const ow = L.owl;
+    if (ow) {
+      owlG = `<g class="owl" transform="translate(${f(ow.x)} ${f(ow.y)}) scale(${f(ow.k)})">${OWL}</g>`;
+      if (!opts.mini) hits += `<rect data-k="owl" x="${f(ow.x - 2.4 * ow.k)}" y="${f(ow.y - 6.1 * ow.k)}" width="${f(4.8 * ow.k)}" height="${f(6.2 * ow.k)}"/>`;
+    }
     const sw = f(sx1 - sx0), sx = sx0 ? `x="${f(sx0)}" ` : '';
     const body = (opts.scene ? '' : `<rect width="${L.width}" height="${L.surface}" fill="${C.sky}"/>`)
       + `<rect ${sx}y="${L.surface}" width="${sw}" height="${f(L.height - L.surface)}" fill="${C.soil[0]}"/>`
       + `<rect ${sx}y="${L.surface + 10}" width="${sw}" height="${f(L.height - L.surface - 10)}" fill="${C.soil[1]}"/>`
       + `<rect ${sx}y="${f(L.gallery - 2)}" width="${sw}" height="${f(L.height - L.gallery + 2)}" fill="${C.soil[2]}"/>`
       + `<g shape-rendering="crispEdges">${rects(px)}</g>`
-      + `<g class="glows" opacity="0.38">${glow}</g>${labels}<g class="ants">${ants}</g>${beetle}${badger}`
+      + `<g class="glows" opacity="0.38">${glow}</g>${labels}<g class="ants">${ants}</g>${beetle}${badger}${owlG}`
       + (opts.mini ? '' : `<g class="hits" fill="#000" fill-opacity="0">${hits}${foods}</g>`);
     return { body, L, zz, alerts };
   }
@@ -642,6 +675,6 @@
       + ` aria-label="${L.hills.length} agents: ${counts}">${body}${zz}${alerts}</svg>`;
   }
 
-  return { foodSize, FOOD_FULL, pathWidth, antPose, hash, rng, sizeOf, roleOf, roleRank, moodOf, design, inside, layout, antAt, parts, svg, label, isGod, godEntries,
+  return { foodSize, FOOD_FULL, pathWidth, antPose, hash, rng, sizeOf, roleOf, roleRank, moodOf, design, inside, layout, antAt, parts, svg, label, isGod, isOwl, godEntries,
     SIZES, ANTS, SHAPES, CONTENTS, SOILS, LIGHTS, ROLE_ORDER, ROLE_TEXT, SPEED, SCALE, COL };
 }));
