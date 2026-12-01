@@ -78,6 +78,8 @@ def make_fixture(loop_bin, tmp, graph):
             {'name': 'Fit k', 'mark': 'calibrated', 'does': 'fits k to obs A'},
             {'name': 'Set g', 'mark': 'set_by_hand', 'detail': 'g = 2, because the data lack it'}]})
     blocks += [{'type': 'text', 'md': 'What the PR does.'},
+               {'type': 'steps', 'kind': 'check', 'title': 'How to check it', 'steps': [
+                   {'do': 'Open the PR build and load the demo folder.', 'see': 'The Progress tab shows the cost falling.'}]},
                {'type': 'diagram', 'title': 'What changed', 'nodes': [
                    {'id': 'a', 'title': 'workflow.json', 'mark': 'changed', 'lines': ['steps own their ids']},
                    {'id': 'b', 'title': 'run()', 'mark': 'added'},
@@ -790,6 +792,13 @@ def run(loop_bin, graph, shots):
                     check(page, page.locator('.prov:not(.diagram) .pbox').count() == 3, 'provenance steps', failures)
                     check(page, page.locator('.prov:not(.diagram) .pbox.set_by_hand').count() == 1, 'set-by-hand box marked', failures)
                 check(page, page.locator('.pmeta code').count() >= 1, 'provenance names output/commit', failures)
+                chk = page.locator('.stepsblock').first
+                text = chk.inner_text().lower()                     # labels are drawn in capitals
+                check(page, 'you should see' in text and 'done' in chk.locator('.stick').inner_text().lower()
+                      and 'understand' not in text and '0 of 1 done' in text,
+                      'check steps: do / you should see, Done tick', failures)
+                chk.locator('.stick input').check()
+                check(page, '1 of 1 done' in chk.inner_text(), 'check step ticked done', failures)
                 q0 = page.locator('.qcard').first
                 q0.locator('.opt').nth(1).click()
                 check(page, 'reason 0' in q0.locator('.why').inner_text() and 'a.py:3' in q0.locator('.why').inner_text(),
