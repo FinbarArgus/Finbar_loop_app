@@ -583,5 +583,6 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .badge.itriage.t-next { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); font-weight: 600; }
 .badge.itriage.t-later { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
 .badge.itriage.t-none { background: color-mix(in srgb, var(--ask) 22%, transparent); color: var(--ask); font-weight: 600; }
+.badge.iassigned { background: color-mix(in srgb, var(--muted, #888) 18%, transparent); font-weight: 600; }
 .idecide { margin-top: 6px; } .idecide textarea { width: 100%; box-sizing: border-box; margin: 6px 0; }
 .idecide .switch button.cur { outline: 1px dashed var(--muted); }

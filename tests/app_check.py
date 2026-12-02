@@ -521,22 +521,24 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     (tmp / 'issues').mkdir()
     repo = make_fixture(loop_bin, tmp / 'issues', None)
     owl = 'issue-triage-owl-rhs-tree'
-    row = lambda repo_, n, title, triage, nr=False, easy=False, note=None: {
+    row = lambda repo_, n, title, triage, nr=False, easy=False, note=None, assignees=(): {
         'key': f'{repo_}#{n}', 'repo': repo_, 'gh': f'o/{repo_}', 'number': n, 'title': title,
         'url': f'https://github.com/o/{repo_}/issues/{n}', 'author': 'someone', 'created': '2026-11-20T00:00:00Z',
         'updated': '2026-11-21T00:00:00Z', 'comments': 0, 'labels': [], 'triage': triage, 'needs_review': nr, 'easy': easy,
-        'note': note, 'finbar_note': None, 'decided_by': None}
+        'note': note, 'finbar_note': None, 'decided_by': None, 'assignees': list(assignees)}
     rows = [row('CA', 600, 'Remove the pulmonary circuit added when the heart has one output', 'v1.0.0', nr=True,
                 note='Changes existing models: your call'),
             row('CA', 514, 'Invalid escape sequence', 'next', easy=True, note='One-character fix'),
             row('CUFLynx', 435, 'Update all uses of actions in workflows', 'next', easy=True),
             row('CUFLynx', 406, 'Create an MCP server', 'v2.0.0'),
-            row('CUFLynx', 999, 'A brand new issue', None, nr=True)]
+            row('CUFLynx', 999, 'A brand new issue', None, nr=True),
+            row('CUFLynx', 482, 'Someone else is on it', None, nr=True, assignees=['jmdowrick'])]
     (repo / 'state').mkdir(exist_ok=True)
     (repo / 'state' / 'issues.json').write_text(json.dumps({
         'generated': '2026-12-01T10:00:00+13:00', 'fetched': '2026-12-01T10:00:00+13:00', 'owner': owl,
         'repos': {'CA': 'o/CA', 'CUFLynx': 'o/CUFLynx'},
-        'counts': {'open': 5, 'needs_review': 2, 'untriaged': 1, 'next': 2, 'later': 2, 'easy': 2}, 'issues': rows}))
+        'counts': {'open': 6, 'needs_review': 2, 'untriaged': 1, 'next': 2, 'later': 2, 'easy': 2, 'assigned': 1},
+        'issues': rows}))
     stp = repo / 'state' / 'status.json'
     st = json.loads(stp.read_text()) if stp.exists() else {'generated': '2026-12-01T10:00:00+13:00', 'usage': {}, 'agents': []}
     st['agents'] = [*st.get('agents', []), {'name': owl, 'job': 'owl1', 'state': 'working', 'running': True, 'items': 0,
@@ -553,9 +555,10 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector('.tabs a.tissues')
     tab = page.locator('.tabs a.tissues')
     names = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => a.className.split(' ')[0] || a.getAttribute('href'))")
-    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '5' and names[-1] == 'tissues'
+    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '6' and names[-1] == 'tissues'
           and page.evaluate("document.querySelector('.tabs a.tissues').getBoundingClientRect().right <= innerWidth"),
-          f'Issues: a tab after Questions and Review, 5 open with 2 in red, all on screen ({names})', failures)
+          f'Issues: a tab after Questions and Review, 6 open with 2 in red (not the assigned one), all on screen ({names})',
+          failures)
     tab.click()
     page.wait_for_selector('section.card.issue')
     keys = page.evaluate("[...document.querySelectorAll('section.card.issue')].map((c) => c.dataset.issue)")
@@ -578,8 +581,19 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
           f'Issues: Send saves the choice for the ledger and the red count drops to 1 ({sent})', failures)
     page.goto(base + '#/issues/all')
     page.wait_for_selector('h3.irepo')
-    check(page, page.locator('section.card.issue').count() == 5 and page.locator('h3.irepo').count() == 2,
+    check(page, page.locator('section.card.issue').count() == 6 and page.locator('h3.irepo').count() == 2,
           'Issues: All lists every issue, grouped by repo', failures)
+    page.goto(base + '#/issues/assigned')
+    page.wait_for_selector('section.card.issue')
+    keys = page.evaluate("[...document.querySelectorAll('section.card.issue')].map((c) => c.dataset.issue)")
+    badge = page.locator('section.card.issue .badge.iassigned').inner_text()
+    untri = page.locator('.switch button', has_text='Untriaged').inner_text()
+    check(page, keys == ['CUFLynx#482'] and badge == 'assigned: jmdowrick' and untri == 'Untriaged (1)'
+          and page.locator('section.card.issue.blocking').count() == 0,
+          f'Issues: Assigned holds only the assigned issue, not red, and it is out of Untriaged ({keys}, {badge}, {untri})',
+          failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-issues-assigned.png', full_page=True)
     check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Issues: no sideways scroll', failures)
     page.goto(base + '#/tree')
     page.wait_for_selector('svg .owl')
