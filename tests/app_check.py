@@ -655,6 +655,66 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_priorities(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """The Status tab: each session (not LOOP) has a high / med / low control showing its priority (the store's, else
+    its name's prefix). A tap saves priority_requests/<stamp>.json, shows at once (the choice, "sent", the new order)
+    and keeps showing after a reload; once the ledger's store has it, "sent" goes."""
+    (tmp / 'prio').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'prio', None)
+    (repo / 'state').mkdir(exist_ok=True)
+    (repo / 'state' / 'priorities.json').write_text(json.dumps(
+        {'cam-x': {'priority': 'high', 'set_at': '2026-12-03T00:00:00Z', 'set_by': 'LOOP'}}))
+    stp = repo / 'state' / 'status.json'
+    st = json.loads(stp.read_text()) if stp.exists() else {'generated': '2026-12-03T10:00:00+13:00', 'usage': {}}
+    row = lambda name, **x: {'name': name, 'job': name.lower()[:8], 'state': 'working', 'running': True, 'items': [],
+                             'updated': '2026-12-03T09:00:00+13:00', **x}
+    st['agents'] = [row('HIGH-a'), row('IMPLEMENT-z'), row('LOW-b'), row('cam-x'), row('LOOP', loop=True)]
+    stp.write_text(json.dumps(st))
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/status')
+    page.wait_for_selector('.aprio')
+    order = lambda: page.evaluate("[...document.querySelectorAll('.agent.working .aprio')].map((d) => d.dataset.agent)")
+    on = lambda name: page.evaluate(f"(document.querySelector('.aprio[data-agent=\"{name}\"] button.on') || {{}}).textContent")
+    first = order()
+    check(page, first == ['IMPLEMENT-z', 'HIGH-a', 'cam-x', 'LOW-b'] and on('cam-x') == 'high' and on('HIGH-a') == 'high'
+          and on('LOW-b') == 'low' and page.locator('.agent.working').count() == 5,
+          f'Priorities: a control per session but LOOP, showing the stored priority or the name\'s; IMPLEMENT first ({first})',
+          failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-status-priorities.png', full_page=True)
+    page.locator('.aprio[data-agent="HIGH-a"] button[data-p="low"]').click()
+    page.wait_for_selector('.aprio[data-agent="HIGH-a"] button.on[data-p="low"]')
+    sent = [json.loads(f.read_text()) for f in sorted((repo / 'priority_requests').glob('*.json'))]
+    text = page.locator('.aprio[data-agent="HIGH-a"]').inner_text()
+    check(page, len(sent) == 1 and sent[0]['session'] == 'HIGH-a' and sent[0]['priority'] == 'low' and 'sent' in text
+          and order() == ['IMPLEMENT-z', 'cam-x', 'HIGH-a', 'LOW-b'],
+          f'Priorities: a tap saves the request and shows at once, marked sent, in the new order ({sent}, {order()})', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-status-priority-sent.png', full_page=True)
+    page.reload()
+    page.wait_for_selector('.aprio[data-agent="HIGH-a"]')
+    check(page, on('HIGH-a') == 'low' and 'sent' in page.locator('.aprio[data-agent="HIGH-a"]').inner_text(),
+          'Priorities: the sent choice survives a reload', failures)
+    # The ledger applies it (loop status): the store has it, the request is gone.
+    (repo / 'state' / 'priorities.json').write_text(json.dumps(
+        {'cam-x': {'priority': 'high', 'set_at': '2026-12-03T00:00:00Z', 'set_by': 'LOOP'},
+         'HIGH-a': {'priority': 'low', 'set_at': sent[0]['at'], 'set_by': 'Finbar'}}))
+    for f in (repo / 'priority_requests').glob('*.json'):
+        f.unlink()
+    page.reload()
+    page.wait_for_selector('.aprio[data-agent="HIGH-a"]')
+    check(page, on('HIGH-a') == 'low' and 'sent' not in page.locator('.aprio[data-agent="HIGH-a"]').inner_text()
+          and order() == ['IMPLEMENT-z', 'cam-x', 'HIGH-a', 'LOW-b'],
+          'Priorities: once applied, "sent" goes and the order stays', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Priorities: no sideways scroll', failures)
+    check(page, not errors, f'Priorities: no page errors {errors}', failures)
+    ctx.close()
+
 def run(loop_bin, graph, shots):
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as t:
@@ -1971,7 +2031,7 @@ def run(loop_bin, graph, shots):
                 page.reload()
                 page.locator('.agent', has_text='IMPLEMENT-app').wait_for()
                 names = page.locator('.agent.working .arow b').all_inner_texts()
-                check(page, names == ['LOOP', 'HIGH-paper', 'IMPLEMENT-app', 'LOW-x'], f'Status: sessions by role, IMPLEMENT between HIGH and LOW {names}', failures)
+                check(page, names == ['LOOP', 'IMPLEMENT-app', 'HIGH-paper', 'LOW-x'], f'Status: sessions by role, IMPLEMENT after LOOP, then high, low {names}', failures)
                 dot = page.locator('.agent', has_text='IMPLEMENT-app').locator('.rdot').evaluate('(n) => getComputedStyle(n).backgroundColor')
                 check(page, dot == 'rgb(63, 143, 224)', f'Status: IMPLEMENT has the blue of its anthome lights {dot}', failures)
                 page.goto(base + '#/list')
@@ -1979,9 +2039,9 @@ def run(loop_bin, graph, shots):
                 who = page.locator('.card .from').first.inner_text()
                 dot = page.locator('.card .from .rdot').first.evaluate('(n) => getComputedStyle(n).backgroundColor')
                 want = {'HIGH': 'rgb(224, 72, 47)', 'IMPLEMENT': 'rgb(63, 143, 224)', 'MED': 'rgb(240, 169, 42)', 'LOW': 'rgb(95, 176, 74)'}
-                check(page, dot == want.get(who.split('-')[0], 'rgb(164, 106, 214)'), f'Agents: a card shows its session in its role colour {who!r} {dot}', failures)
-                # Board order: the poster's role first, then the item's importance. The index here is in importance order
-                # only (as an older ledger writes it), so the app's own sort is what puts IMPLEMENT below HIGH, above MED.
+                check(page, dot == want.get(who.split('-')[0], want['MED']), f'Agents: a card shows its session in its role colour {who!r} {dot}', failures)
+                # Board order: the poster first (LOOP, IMPLEMENT, then high, med, low priority), then the item's importance.
+                # The index here is in importance order only, so the app's own sort puts a low IMPLEMENT item above HIGH.
                 iid = loop(loop_bin, repo, 'post', 'question', 'An IMPLEMENT question', '--from', 'IMPLEMENT-app', '--importance', 'low')
                 mid = loop(loop_bin, repo, 'post', 'question', 'A MED question', '--from', 'MED-q', '--importance', 'high')
                 hid = loop(loop_bin, repo, 'post', 'question', 'A low HIGH question', '--from', 'HIGH-q', '--importance', 'low')
@@ -1993,12 +2053,12 @@ def run(loop_bin, graph, shots):
                 page.reload()
                 page.locator('.switch button', has_text='All').click()
                 page.locator('.card', has_text=iid).wait_for()
-                rank = ['LOOP', 'HIGH', 'IMPLEMENT', 'MED', 'LOW']
+                rank = ['LOOP', 'IMPLEMENT', 'HIGH', 'MED', 'LOW']
                 froms = [t.split(' · ')[0].strip() for t in page.locator('.card .from').all_inner_texts()]
-                ranks = [rank.index(f.split('-')[0]) if f.split('-')[0] in rank else 5 for f in froms]
+                ranks = [rank.index(f.split('-')[0]) if f.split('-')[0] in rank else 3 for f in froms]
                 ids = [t.strip() for t in page.locator('.card .top .id').all_inner_texts()]
-                check(page, ranks == sorted(ranks) and ids.index(hid) < ids.index(iid) < ids.index(mid),
-                      f'Board: cards by role (LOOP, HIGH, IMPLEMENT, MED, LOW, other), IMPLEMENT below a low HIGH item, above a high MED one {froms}', failures)
+                check(page, ranks == sorted(ranks) and ids.index(iid) < ids.index(hid) < ids.index(mid),
+                      f'Board: cards by poster (LOOP, IMPLEMENT, high, med, low), a low IMPLEMENT item above a low HIGH one, a high MED one below {froms}', failures)
                 check(page, page.locator('.card', has_text=iid).locator('.imp').text_content() == 'low', 'Board: the item keeps its own importance label', failures)
                 # The ant farm under the tree: #/hills opens the Tree tab, whose scene holds the farm.
                 page.goto(base + '#/hills')
@@ -2402,6 +2462,7 @@ def run(loop_bin, graph, shots):
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
             page = ctx.new_page()

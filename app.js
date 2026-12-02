@@ -75,7 +75,24 @@
     const t = await (await gh(`/repos/${cfg.repo}/git/trees/${cfg.branch}?recursive=1`)).json();
     const blobs = t.tree.filter((x) => x.type === 'blob');
     tree = { paths: new Set(blobs.map((x) => x.path)), sha: new Map(blobs.map((x) => [x.path, x.sha])), at: Date.now(), root: t.sha };
+    if (tree.paths.has('state/priorities.json')) priorities = await getJSON('state/priorities.json').catch(() => priorities);
+    usePriorities();
     return tree;
+  }
+
+  // Session priorities (state/priorities.json {name: {priority, set_at, set_by}}): the order everywhere (LOOP,
+  // IMPLEMENT, then high, med, low), the anthome lights and sizes. Finbar sets one in the Status tab: it is saved as
+  // priority_requests/<stamp>.json and the ledger applies it within two minutes. Until then it is kept on this device
+  // (across reloads) and shown as if applied, marked "sent".
+  let priorities = {};
+  const PRIO_KEY = 'loop.priority.sent';
+  const prioSent = new Map(Object.entries((() => { try { return JSON.parse(localStorage.getItem(PRIO_KEY) || '{}'); } catch (e) { return {}; } })()));
+  // Applied once the store has an entry for the session set at or after the send (his choice, or a later one).
+  const prioApplied = (name) => priorities[name] && Date.parse(priorities[name].set_at) >= Date.parse(prioSent.get(name).at);
+  function usePriorities() {
+    for (const name of [...prioSent.keys()]) if (prioApplied(name)) prioSent.delete(name);
+    safeSet(PRIO_KEY, JSON.stringify(Object.fromEntries(prioSent)));
+    H.setPriorities({ ...priorities, ...Object.fromEntries([...prioSent].map(([n, x]) => [n, { priority: x.priority }])) });
   }
   // Views draw from a tree loaded in the last 5 min; route() then reloads it in the background and redraws if
   // the repo changed. Polls call loadTree() themselves.
@@ -608,7 +625,7 @@
       rest.length ? el('details', { class: 'pmore' }, el('summary', {}, `Older (${rest.length})`), rest.map(row)) : null);
   }
 
-  // A session's role colour (the anthome lights: HIGH red, IMPLEMENT blue, MED amber, LOW green, other purple).
+  // A session's role colour (the anthome lights: IMPLEMENT blue; high priority red, med amber, low green).
   const roleDot = (name) => {
     const role = H.roleOf({ name });
     return el('i', { class: 'rdot', style: `background:${H.LIGHTS[role]}`, title: role === 'loop' ? 'LOOP' : H.ROLE_TEXT[role] });
@@ -788,7 +805,7 @@
     return [];
   }
 
-  // Board order within a tab: the poster's role (LOOP, HIGH, IMPLEMENT, MED, LOW, other), then the index's order
+  // Board order within a tab: the poster (LOOP, IMPLEMENT, then high, med, low priority), then the index's order
   // (the item's importance, blocking, ...). The sort is stable, so the index's order holds within a role.
   const byRole = (a, b) => H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
   // Open items in board order, for Next.
@@ -1270,7 +1287,7 @@
       el('div', { class: 'who' }, `measured ${u.at ? age(u.at) + ' ago' : 'never'}`));
     const groups = { blocked: [], working: [], stalled: [] };
     (st.agents || []).forEach((r) => (groups[r.state] || groups.stalled).push(r));
-    Object.values(groups).forEach((g) => g.sort((a, b) => H.roleRank(a) - H.roleRank(b)));   // LOOP, HIGH, IMPLEMENT, MED, LOW, other
+    Object.values(groups).forEach((g) => g.sort((a, b) => H.roleRank(a) - H.roleRank(b)));   // LOOP, IMPLEMENT, high, med, low
     const label = { blocked: 'Blocked', working: 'Working', stalled: 'Stalled' };
     const sections = Object.keys(groups).map((k) => el('section', { class: 'status-card' },
       el('h3', {}, `${label[k]} `, el('span', { class: 'n' }, String(groups[k].length))),
@@ -1282,6 +1299,7 @@
           el('span', { class: 'grow' }),
           r.context_tokens ? el('span', { class: 'who' }, `${Math.round(r.context_tokens / 1000)}k ctx`) : null,
           r.model ? el('span', { class: 'who' }, ` · ${r.model}`) : null),
+        r.loop ? null : priorityBox(r),
         r.items && r.items.length ? el('div', { class: 'alinks' }, r.state === 'blocked' ? 'Waiting on: ' : 'Will need (soon blocking): ', r.items.map((id) =>
           el('a', { href: `#/item/${id}`, class: 'alink' }, el('b', {}, id), titles.has(id) ? ` ${titles.get(id).slice(0, 70)}` : ''))) : null,
         r.why && !(r.items && r.items.length) ? el('div', { class: 'awhy' }, r.why) : null,
@@ -1298,6 +1316,33 @@
     main().replaceChildren(deadlinesCard(), usage, ...sections, permissionsCard(plog), triageCard(triage),
       el('p', { class: 'foot' }, `Updated ${new Date(st.generated).toLocaleString()} · refreshed every 2 min by the loop`));
     setPoll(async () => { await loadTree(); if (location.hash.startsWith('#/status')) await showStatus(); }, 60_000);
+  }
+
+  // A session's priority: high, med or low; a tap sends it (see usePriorities).
+  function priorityBox(r) {
+    const sent = prioSent.has(r.name);
+    const cur = H.priorityOf(r);
+    const msg = el('span', { class: 'who' }, sent ? 'sent: the ledger applies it within two minutes' : '');
+    const btns = el('span', { class: 'switch prio' }, ['high', 'med', 'low'].map((p) => el('button', {
+      class: p === cur ? 'on' : '', 'data-p': p,
+      onclick: async () => {
+        if (p === cur && !sent) return;
+        [...btns.children].forEach((b) => { b.disabled = true; });
+        msg.textContent = 'Sending…';
+        const at = new Date().toISOString();
+        const ok = await put(`priority_requests/${stamp()}.json`,
+          new TextEncoder().encode(JSON.stringify({ session: r.name, priority: p, at }, null, 1)), `priority ${r.name} ${p}`);
+        if (!ok) {
+          msg.textContent = 'Not sent: GitHub refused the write. Try again.';
+          [...btns.children].forEach((b) => { b.disabled = false; });
+          return;
+        }
+        prioSent.set(r.name, { priority: p, at });
+        usePriorities();
+        if (location.hash.startsWith('#/status')) await showStatus();
+      },
+    }, p)));
+    return el('div', { class: 'aprio', 'data-agent': r.name }, el('span', { class: 'who' }, 'Priority '), btns, ' ', msg);
   }
 
   // Permission: every session waiting on an approval. Hook prompts are `permission` items (Approve/Deny typed into

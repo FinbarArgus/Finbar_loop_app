@@ -27,23 +27,39 @@ const along = (pts, step = 0.25) => pts.slice(1).flatMap((b, k) => {
   return Array.from({ length: n + 1 }, (_, m) => ({ x: a.x + (b.x - a.x) * m / n, y: a.y + (b.y - a.y) * m / n }));
 });
 
-test('roles set the lights: HIGH, MED, LOW, IMPLEMENT and other each their own colour; LOOP is the food', () => {
-  assert.deepEqual(AGENTS.map((a) => H.roleOf(a)), ['loop', 'high', 'high', 'med', 'low', 'implement', 'other', 'med']);
-  assert.equal(H.roleOf({ name: 'git-projects-2b' }), 'other');
-  assert.equal(H.roleOf({ name: 'IMPLEMENTER' }), 'other');             // the prefix, with its dash
-  assert.equal(new Set(['high', 'med', 'low', 'implement', 'other'].map((r) => H.LIGHTS[r])).size, 5);
-  // IMPLEMENT is blue and ranks between HIGH and MED.
+test('roles set the lights: IMPLEMENT and each priority their own colour; LOOP is the food', () => {
+  assert.deepEqual(AGENTS.map((a) => H.roleOf(a)), ['loop', 'high', 'high', 'med', 'low', 'implement', 'med', 'med']);
+  assert.equal(H.roleOf({ name: 'git-projects-2b' }), 'med');           // no priority stored, none in the name
+  assert.equal(H.roleOf({ name: 'IMPLEMENTER' }), 'med');               // the prefix, with its dash
+  assert.equal(new Set(['high', 'med', 'low', 'implement'].map((r) => H.LIGHTS[r])).size, 4);
+  // IMPLEMENT is blue and ranks after LOOP, before the priorities.
   assert.equal(H.LIGHTS.implement, '#3f8fe0');
-  assert.deepEqual(H.ROLE_ORDER, ['loop', 'high', 'implement', 'med', 'low', 'other']);
+  assert.deepEqual(H.ROLE_ORDER, ['loop', 'implement', 'high', 'med', 'low']);
   const big = H.layout([{ name: 'IMPLEMENT-a', state: 'working', running: true }, { name: 'HIGH-b', state: 'working', running: true },
     { name: 'HIGH-c', state: 'blocked', running: true }, { name: 'IMPLEMENT-d', state: 'blocked', running: true }]);
-  assert.deepEqual(big.hills.map((h) => h.name), ['HIGH-c', 'HIGH-b', 'IMPLEMENT-d', 'IMPLEMENT-a']);   // by role, then mood
+  assert.deepEqual(big.hills.map((h) => h.name), ['IMPLEMENT-d', 'IMPLEMENT-a', 'HIGH-c', 'HIGH-b']);   // by role, then mood
   const L = H.layout(AGENTS);
   assert.deepEqual(L.hills.filter((h) => h.kind === 'food').map((h) => h.name), ['LOOP']);
   const svg = H.svg(AGENTS);
-  for (const r of ['high', 'low', 'implement', 'other']) assert.match(svg, new RegExp(`class="glow" data-role="${r}"[^>]*fill="${H.LIGHTS[r]}"`));
+  for (const r of ['high', 'low', 'implement']) assert.match(svg, new RegExp(`class="glow" data-role="${r}"[^>]*fill="${H.LIGHTS[r]}"`));
   // stalled homes have their lights off: no glow, and grey bulbs
-  assert.doesNotMatch(svg, /data-role="med"/);                           // both MED sessions are quiet
+  assert.equal((svg.match(/class="glow" data-role="med"/g) || []).length > 0, true);   // cam-session (no priority: med) works; the quiet MED homes have no glow
+});
+
+test('a stored priority beats the name and the status row; it sets the light, the size and the order', () => {
+  try {
+    assert.equal(H.priorityOf({ name: 'cam-session', priority: 'low' }), 'low');      // the status row's
+    H.setPriorities({ 'HIGH-a': { priority: 'low' }, 'cam-session': { priority: 'high' } });
+    assert.equal(H.roleOf({ name: 'HIGH-a' }), 'low');
+    assert.equal(H.roleOf({ name: 'cam-session', priority: 'low' }), 'high');
+    assert.equal(H.sizeOf({ name: 'cam-session' }), 'large');
+    assert.equal(H.sizeOf({ name: 'HIGH-a' }), 'small');
+    assert.equal(H.roleOf({ name: 'IMPLEMENT-e' }), 'implement');                    // a role, whatever its priority
+    const names = ['HIGH-a', 'cam-session', 'IMPLEMENT-e', 'MED-c'].sort((a, b) => H.roleRank({ name: a }) - H.roleRank({ name: b }));
+    assert.deepEqual(names, ['IMPLEMENT-e', 'cam-session', 'MED-c', 'HIGH-a']);
+  } finally {
+    H.setPriorities({});
+  }
 });
 
 test('one anthill per session, its shaft down to its own anthome; homes never overlap; shafts pass no other home', () => {
