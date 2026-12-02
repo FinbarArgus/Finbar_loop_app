@@ -514,6 +514,62 @@ def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-0460: a content entry has a comment box under each top-level section. What he types there is kept across a
+    reload, sent with Send review as `sections` (also with only the no-send choice, or with nothing else), and then
+    shown under its section while the boxes start empty again."""
+    (tmp / 'sections').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'sections', None)
+    spec = {'title': 'Drift review', 'page': 'content', 'blocks': [
+        {'type': 'callout', 'tone': 'note', 'md': 'Two parts.'},
+        {'type': 'section', 'title': 'Parsers', 'open': True, 'blocks': [{'type': 'text', 'md': 'Parsers drift.'}]},
+        {'type': 'section', 'title': 'Exports', 'blocks': [{'type': 'text', 'md': 'Exports drift.'}]}]}
+    (tmp / 'sections' / 'c.json').write_text(json.dumps(spec))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-a', '--importance', 'med',
+               '--spec', str(tmp / 'sections' / 'c.json')).strip()
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + f'#/item/{cid}')
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector(f'.item-head .id >> text={cid}')
+    boxes = page.locator('details.section > .sbody > textarea.section-note')
+    check(page, boxes.evaluate_all('(ts) => ts.map((t) => t.dataset.section)') == ['Parsers', 'Exports'],
+          'Sections: a comment box under each section', failures)
+    boxes.nth(0).fill('Show a file before and after.')
+    page.reload()
+    page.wait_for_selector('textarea.section-note')
+    check(page, boxes.nth(0).input_value() == 'Show a file before and after.', 'Sections: a typed comment survives a reload', failures)
+    page.locator('details.section').nth(1).evaluate('(d) => { d.open = true; }')
+    boxes.nth(1).fill('Fine.')
+    page.locator('section.answer .choice-btn[data-choice="Understood (no send)"]').click()
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-section-comments.png', full_page=True)
+    page.locator('section.answer button.primary').click()
+    page.wait_for_selector('section.answer .after >> text=Sent.')
+    ans = [json.loads(f.read_text()) for f in sorted((repo / 'answers' / cid).glob('*.json'))]
+    got = ans[-1].get('sections') if ans else None
+    check(page, got == [{'section': 'Parsers', 'text': 'Show a file before and after.'}, {'section': 'Exports', 'text': 'Fine.'}],
+          f'Sections: sent as the answer\'s sections {got}', failures)
+    given = page.locator('details.section .section-given').evaluate_all('(gs) => gs.map((g) => g.innerText)')
+    check(page, len(given) == 2 and 'Show a file before and after.' in given[0] and 'Fine.' in given[1]
+          and all(v == '' for v in boxes.evaluate_all('(ts) => ts.map((t) => t.value)')),
+          f'Sections: each sent comment shows under its section and the boxes are empty again {given}', failures)
+    boxes.nth(1).fill('One more on exports.')        # section text alone is enough to send
+    page.locator('section.answer button.primary').click()
+    page.wait_for_selector('details.section .section-given .given >> text=One more on exports.')
+    check(page, page.locator('details.section .section-given .given').count() == 3,
+          'Sections: a second send adds to what shows under the section', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-section-comments-sent.png', full_page=True)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Sections: no sideways scroll', failures)
+    check(page, not errors, f'Sections: no page errors {errors}', failures)
+    ctx.close()
+
+
 def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """The Issues tab beside Questions and Review: needs-review issues count red on the tab and come first; a choice is
     saved as issue_requests/<stamp>.json and the issue stops counting red. The triage owl sits at the Tree's right edge
@@ -2461,6 +2517,7 @@ def run(loop_bin, graph, shots):
                 check_file_links(browser, base, repo, vp, label, failures)
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
