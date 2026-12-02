@@ -131,8 +131,8 @@
   const GALLERY = 6;        // the band below the homes the tunnels run through
   const LABEL = 3.4;        // from a home's floor to its name's baseline
   const BADGER_ROOM = 11;   // blocks of surface (before the badger's scale) added at the farm's left edge for GOD's badger
-  // GOD: the session that profiles the agent setup (Finbar, 2026-11-27), named GOD or god-...
-  const isGod = (name) => /^god\b/i.test(String(name || ''));
+  // GOD: the session that profiles the agent setup (Finbar, 2026-11-27), named badger, GOD or god-...
+  const isGod = (name) => /^(god|badger)\b/i.test(String(name || ''));
   const OWL_ROOM = 9;       // blocks of surface (before the owl's scale) added at the farm's right edge for the triage owl
   // The issue triage session (Finbar, 2026-12-01): its name starts issue-triage or has the word owl.
   const isOwl = (name) => /^issue-triage|(^|[-_ ])owl([-_ ]|$)/i.test(String(name || ''));
