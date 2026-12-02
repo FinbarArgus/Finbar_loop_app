@@ -924,6 +924,19 @@
           d.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, html: d.querySelector('.stitle').innerHTML }))))));
     }
+    // Content entries: a comment box under each top-level section, kept in the item's store until Send review,
+    // which sends them as the answer's `sections`. What he sent before shows above each box (drawAnswers).
+    if (it.kind === 'review' && it.category === 'content') {
+      const typed = st.get('sections') || {};
+      secs.forEach((d) => {
+        const title = d.querySelector('summary .stitle').textContent.trim();
+        const t = el('textarea', { class: 'section-note', rows: 2, autocomplete: 'off', 'data-section': title,
+          placeholder: `Your comment on "${title}" (optional)` });
+        t.value = typed[title] || '';
+        t.addEventListener('input', () => st.set('sections', { ...(st.get('sections') || {}), [title]: t.value }));
+        d.querySelector('.sbody').append(el('div', { class: 'section-given', 'data-section': title }), t);
+      });
+    }
 
     // One card per question: its content, options, answer box, detail box and detail thread.
     const picks = st.get('picks') || {};
@@ -956,7 +969,7 @@
     const redraw = async () => {
       await drawThread(thread, it, ctx, (x) => x.question == null);
       for (let i = 0; i < threads.length; i++) await drawThread(threads[i], it, ctx, (x) => x.question === i);
-      const counted = await drawAnswers(answerPanel, it, qs, picks, notes, st);
+      const counted = await drawAnswers(answerPanel, it, qs, picks, notes, st, body);
       if (bundlePanel) drawBundle(bundlePanel, it, st, await bundleGiven(it), body, counted);
       paintState();
     };
@@ -1109,16 +1122,20 @@
   }
 
   // Returns a function that updates the line over the send button (a bundle's count of verdicts chosen).
-  async function drawAnswers(box, it, qs, picks, notes, st) {
+  // body: the entry's rendered blocks, where each section shows the comments sent on it.
+  async function drawAnswers(box, it, qs, picks, notes, st, body) {
     const prev = filesIn(`answers/${it.id}`);
     const shown = [];
+    const bySection = {};
     for (const name of prev) {
       const a = await getJSON(`answers/${it.id}/${name}`).catch(() => null);
       if (!a) continue;
+      (a.sections || []).forEach((x) => { (bySection[x.section] = bySection[x.section] || []).push({ ...x, at: a.at }); });
       const rows = (a.answers || []).filter((x) => x.choice || x.text).map((x) => el('div', { class: 'choice' },
         qs.length > 1 ? `${x.question + 1}. ` : '', x.choice || '', x.choice && x.text ? ' — ' : '', x.text || ''));
       shown.push(el('div', { class: 'given' }, el('div', { class: 'who' }, `Your answer · ${age(a.at)} ago`),
-        ...rows, ...(a.prs || []).map((r) => el('div', { class: 'choice' }, `${r.repo} #${r.pr}: ${r.verdict}`, r.text ? ` — ${r.text}` : '')),
+        ...rows, ...(a.sections || []).map((x) => el('div', { class: 'choice' }, el('b', {}, `${x.section}: `), x.text)),
+        ...(a.prs || []).map((r) => el('div', { class: 'choice' }, `${r.repo} #${r.pr}: ${r.verdict}`, r.text ? ` — ${r.text}` : '')),
         a.choice ? el('div', { class: 'choice' }, a.choice) : null,
         a.text ? el('div', { html: inline(a.text) }) : null,
         el('div', { class: 'thumbs' }, (a.images || []).map((n) => {
@@ -1128,6 +1145,10 @@
         }))));
     }
     if (it.collab) shown.unshift(collabBox(it));
+    body.querySelectorAll('.section-given').forEach((g) => g.replaceChildren(...(bySection[g.dataset.section] || []).map((x) =>
+      el('div', { class: 'given' }, el('div', { class: 'who' }, `You wrote · ${age(x.at)} ago`), el('div', { html: inline(x.text) })))));
+    const sectionRows = () => Object.entries(st.get('sections') || {})
+      .map(([section, text]) => ({ section, text: (text || '').trim() })).filter((x) => x.text);
     const done = el('div', { class: 'status' });
     let counted = () => {};
     let reviewChoice = null;
@@ -1169,7 +1190,7 @@
       const opts = el('div', { class: 'choices' }, choices.map(btn));
       const moreBox = more.length ? el('details', { class: 'collab-more', open: more.some(([v]) => v === reviewChoice) ? true : null },
         el('summary', {}, 'More'), el('div', { class: 'choices' }, more.map(btn))) : null;
-      extra = { el: moreBox ? el('div', {}, opts, moreBox) : opts, value: () => reviewChoice, ready: () => true };
+      extra = { el: moreBox ? el('div', {}, opts, moreBox) : opts, value: () => reviewChoice || sectionRows().length > 0, ready: () => true };
     } else {
       const count = () => qs.filter((q, i) => picks[i] || (notes[i] || '').trim()).length;
       extra = { el: done, value: () => count() > 0, ready: () => true };
@@ -1196,8 +1217,10 @@
           const pend = st.get('prs') || {};
           body.prs = (it.bundle.prs || []).filter((p) => pend[prKey(p)] && pend[prKey(p)].verdict)
             .map((p) => ({ repo: p.repo, pr: p.pr, verdict: pend[prKey(p)].verdict, text: (pend[prKey(p)].text || '').trim() }));
-        } else if (it.kind === 'review') body.choice = reviewChoice;
-        else {
+        } else if (it.kind === 'review') {
+          body.choice = reviewChoice;
+          if (sectionRows().length) body.sections = sectionRows();
+        } else {
           // Only the questions answered get a row; text typed only in the general box answers a one-question item.
           const rows = qs.map((q, i) => ({ question: i, asked: q.text, choice: picks[i] || null, text: (notes[i] || '').trim() }))
             .filter((r) => r.choice || r.text);
@@ -1207,8 +1230,11 @@
         }
         await send('answers', it.id, body, imgs);
         if (it.bundle) st.set('prs', {});
-        else if (it.kind === 'review') st.set('choice', null);
-        else {          // sent: the questions' drafts (notes and picks) start empty again
+        else if (it.kind === 'review') {
+          st.set('choice', null);
+          st.set('sections', {});
+          document.querySelectorAll('#main .section-note').forEach((n) => { n.value = ''; });
+        } else {          // sent: the questions' drafts (notes and picks) start empty again
           qs.forEach((q, i) => { delete notes[i]; delete picks[i]; });
           st.set('notes', notes);
           st.set('picks', picks);

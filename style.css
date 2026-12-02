@@ -546,10 +546,11 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .collab-link code { word-break: break-all; font-size: 12px; }
 .collab-fb .choice { font-weight: normal; }
 .collab-more { margin-top: 6px; }
-.collab-entry, .collab-name { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 8px; border-radius: 8px;
+.collab-entry, .collab-name, .section-note { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 8px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: vertical; }
 .collab-send-box { margin-top: 16px; }
 .collab-send { margin-top: 8px; }
+.section-given .given { margin: 8px 0 0; }
 
 /* Pair requests: drag one card onto another; a window asks what to do with the two */
 .cards .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
