@@ -38,31 +38,35 @@
   // ---------------------------------------------------------------- what each agent is
 
   // An anthome's width and height in blocks by priority, and how many ants walk from it while it works.
-  const SIZES = { queen: [16, 7], large: [14, 9], medium: [12, 8], 'medium-small': [11, 7], small: [9, 6] };
-  const ANTS = { queen: 6, large: 5, medium: 4, 'medium-small': 3, small: 2 };
-  const SIZE_ORDER = ['queen', 'large', 'medium', 'medium-small', 'small'];
+  const SIZES = { queen: [16, 7], large: [14, 9], medium: [12, 8], small: [9, 6] };
+  const ANTS = { queen: 6, large: 5, medium: 4, small: 2 };
+  const SIZE_ORDER = ['queen', 'large', 'medium', 'small'];
   const MOOD_ORDER = ['blocked', 'working', 'quiet'];
 
   function sizeOf(agent) {
-    const n = String(agent.name || '');
-    if (agent.loop || n === 'LOOP') return 'queen';
-    if (/^(HIGH|IMPLEMENT)-/i.test(n)) return 'large';
-    if (/^MED-/i.test(n)) return 'medium';
-    if (/^LOW-/i.test(n)) return 'small';
-    return 'medium-small';
+    const role = roleOf(agent);
+    return { loop: 'queen', implement: 'large', high: 'large', med: 'medium', low: 'small' }[role];
   }
-  // The role, from the name's prefix: it sets the colour of the anthome's lights.
+  // Session priorities (state/priorities.json {name: {priority}}), set by the app when it loads the tree.
+  let priorities = {};
+  const setPriorities = (p) => { priorities = p || {}; };
+  // A session's priority: the stored one, else its status row's, else its name's HIGH-/MED-/LOW- prefix, else med.
+  function priorityOf(agent) {
+    const n = String(agent.name || '');
+    const m = /^(HIGH|MED|LOW)-/i.exec(n);
+    return (priorities[n] && priorities[n].priority) || agent.priority || (m ? m[1].toLowerCase() : 'med');
+  }
+  // The role: LOOP, IMPLEMENT (the name's prefix), else the priority. It sets the colour of the anthome's lights.
   function roleOf(agent) {
     const n = String(agent.name || '');
     if (agent.loop || n === 'LOOP') return 'loop';
-    const m = /^(HIGH|MED|LOW|IMPLEMENT)-/i.exec(n);
-    return m ? m[1].toLowerCase() : 'other';
+    return /^IMPLEMENT-/i.test(n) ? 'implement' : priorityOf(agent);
   }
-  // The role colours, used for the lights and wherever the app shows a session; IMPLEMENT ranks between HIGH and MED.
-  const LIGHTS = { high: '#e0482f', implement: '#3f8fe0', med: '#f0a92a', low: '#5fb04a', other: '#a46ad6', loop: '#f3d36b' };
-  const ROLE_ORDER = ['loop', 'high', 'implement', 'med', 'low', 'other'];
+  // The role colours, used for the lights and wherever the app shows a session. Order: LOOP, IMPLEMENT, high, med, low.
+  const LIGHTS = { high: '#e0482f', implement: '#3f8fe0', med: '#f0a92a', low: '#5fb04a', loop: '#f3d36b' };
+  const ROLE_ORDER = ['loop', 'implement', 'high', 'med', 'low'];
   const roleRank = (agent) => ROLE_ORDER.indexOf(roleOf(agent));
-  const ROLE_TEXT = { high: 'HIGH', med: 'MED', low: 'LOW', implement: 'IMPLEMENT', other: 'other roles' };
+  const ROLE_TEXT = { high: 'high priority', med: 'med priority', low: 'low priority', implement: 'IMPLEMENT' };
   // blocked: a rock on its anthill. working (and running): ants. Anything else (stalled, stopped): quiet.
   function moodOf(agent) {
     if (agent.state === 'blocked') return 'blocked';
@@ -121,7 +125,7 @@
   const SKY = 12;           // sky above the surface (anthills, rocks, the food pile)
   const FOOD = 20;          // the food pile's room on the surface
   const MARGIN = 3;
-  const MOUND = { queen: 0, large: 5, medium: 4, 'medium-small': 4, small: 3 };   // an anthill's height
+  const MOUND = { queen: 0, large: 5, medium: 4, small: 3 };   // an anthill's height
   const HOME_TOP = 5;       // soil between the surface and the shallow homes
   const TIER = 18;          // from the shallow homes to the deep ones (a home and its name)
   const GALLERY = 6;        // the band below the homes the tunnels run through
@@ -675,6 +679,6 @@
       + ` aria-label="${L.hills.length} agents: ${counts}">${body}${zz}${alerts}</svg>`;
   }
 
-  return { foodSize, FOOD_FULL, pathWidth, antPose, hash, rng, sizeOf, roleOf, roleRank, moodOf, design, inside, layout, antAt, parts, svg, label, isGod, isOwl, godEntries,
+  return { foodSize, FOOD_FULL, pathWidth, antPose, hash, rng, sizeOf, setPriorities, priorityOf, roleOf, roleRank, moodOf, design, inside, layout, antAt, parts, svg, label, isGod, isOwl, godEntries,
     SIZES, ANTS, SHAPES, CONTENTS, SOILS, LIGHTS, ROLE_ORDER, ROLE_TEXT, SPEED, SCALE, COL };
 }));
