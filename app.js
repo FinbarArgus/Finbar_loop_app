@@ -1351,7 +1351,9 @@
   }
   const issueSent = new Map();          // issue key -> {at}: sent from this device, not yet applied by the ledger
   const issuePending = (r) => issueSent.has(r.key) && !(r.decided_by === 'Finbar' && issuesDoc.generated >= issueSent.get(r.key).at);
-  const issueRed = (r) => r.needs_review && !issuePending(r);
+  // An issue assigned to someone is theirs: it shows only under Assigned (and All), never red.
+  const issueMine = (r) => !(r.assignees && r.assignees.length);
+  const issueRed = (r) => issueMine(r) && r.needs_review && !issuePending(r);
   function issuesTab(tab) {
     const rows = (issuesDoc && issuesDoc.issues) || null;
     if (!rows && tab !== 'issues') return null;
@@ -1363,10 +1365,11 @@
   const TRIAGE_TEXT = (t) => (t == null ? 'untriaged' : t === 'next' ? 'next release' : t);
   const ISSUE_FILTERS = {
     review: ['Needs review', issueRed],
-    untriaged: ['Untriaged', (r) => r.triage == null],
-    next: ['Next release', (r) => r.triage === 'next'],
-    later: ['Later', (r) => r.triage != null && r.triage !== 'next'],
-    easy: ['Easy', (r) => r.easy],
+    untriaged: ['Untriaged', (r) => issueMine(r) && r.triage == null],
+    next: ['Next release', (r) => issueMine(r) && r.triage === 'next'],
+    later: ['Later', (r) => issueMine(r) && r.triage != null && r.triage !== 'next'],
+    easy: ['Easy', (r) => issueMine(r) && r.easy],
+    assigned: ['Assigned', (r) => !issueMine(r)],
     all: ['All', () => true],
   };
   async function showIssues(filter) {
@@ -1408,6 +1411,7 @@
         el('span', { class: `badge itriage t-${r.triage == null ? 'none' : r.triage === 'next' ? 'next' : 'later'}` }, TRIAGE_TEXT(r.triage)),
         issueRed(r) ? el('span', { class: 'badge block' }, 'needs review') : null,
         r.easy ? el('span', { class: 'badge kind' }, 'easy') : null,
+        issueMine(r) ? null : el('span', { class: 'badge iassigned' }, `assigned: ${r.assignees.join(', ')}`),
         sent ? el('span', { class: 'badge kind' }, 'sent') : null,
         el('span', { class: 'grow' }), el('span', { class: 'who' }, `${r.author} · ${age(r.created)}`)),
       el('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'ititle' }, r.title),
