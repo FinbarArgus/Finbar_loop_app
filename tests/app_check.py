@@ -521,23 +521,25 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     (tmp / 'issues').mkdir()
     repo = make_fixture(loop_bin, tmp / 'issues', None)
     owl = 'issue-triage-owl-rhs-tree'
-    row = lambda repo_, n, title, triage, nr=False, easy=False, note=None, assignees=(): {
+    row = lambda repo_, n, title, triage, nr=False, easy=False, note=None, assignees=(), by=None: {
         'key': f'{repo_}#{n}', 'repo': repo_, 'gh': f'o/{repo_}', 'number': n, 'title': title,
         'url': f'https://github.com/o/{repo_}/issues/{n}', 'author': 'someone', 'created': '2026-11-20T00:00:00Z',
         'updated': '2026-11-21T00:00:00Z', 'comments': 0, 'labels': [], 'triage': triage, 'needs_review': nr, 'easy': easy,
-        'note': note, 'finbar_note': None, 'decided_by': None, 'assignees': list(assignees)}
+        'note': note, 'finbar_note': 'look at it' if by == 'Finbar' else None, 'decided_by': by,
+        'assignees': list(assignees)}
     rows = [row('CA', 600, 'Remove the pulmonary circuit added when the heart has one output', 'v1.0.0', nr=True,
                 note='Changes existing models: your call'),
             row('CA', 514, 'Invalid escape sequence', 'next', easy=True, note='One-character fix'),
             row('CUFLynx', 435, 'Update all uses of actions in workflows', 'next', easy=True),
             row('CUFLynx', 406, 'Create an MCP server', 'v2.0.0'),
             row('CUFLynx', 999, 'A brand new issue', None, nr=True),
-            row('CUFLynx', 482, 'Someone else is on it', None, nr=True, assignees=['jmdowrick'])]
+            row('CUFLynx', 482, 'Someone else is on it', None, nr=True, assignees=['jmdowrick']),
+            row('CA', 601, 'Finbar wrote, the owl has not answered', 'next', by='Finbar')]
     (repo / 'state').mkdir(exist_ok=True)
     (repo / 'state' / 'issues.json').write_text(json.dumps({
         'generated': '2026-12-01T10:00:00+13:00', 'fetched': '2026-12-01T10:00:00+13:00', 'owner': owl,
         'repos': {'CA': 'o/CA', 'CUFLynx': 'o/CUFLynx'},
-        'counts': {'open': 6, 'needs_review': 2, 'untriaged': 1, 'next': 2, 'later': 2, 'easy': 2, 'assigned': 1},
+        'counts': {'open': 7, 'needs_review': 2, 'untriaged': 1, 'next': 2, 'later': 2, 'easy': 2, 'assigned': 1},
         'issues': rows}))
     stp = repo / 'state' / 'status.json'
     st = json.loads(stp.read_text()) if stp.exists() else {'generated': '2026-12-01T10:00:00+13:00', 'usage': {}, 'agents': []}
@@ -548,6 +550,7 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
     ctx.route('https://api.github.com/**', fake_github(repo))
     page = ctx.new_page()
+    page.clock.install()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(base + '#/list/question')
@@ -555,9 +558,9 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector('.tabs a.tissues')
     tab = page.locator('.tabs a.tissues')
     names = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => a.className.split(' ')[0] || a.getAttribute('href'))")
-    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '6' and names[-1] == 'tissues'
+    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '7' and names[-1] == 'tissues'
           and page.evaluate("document.querySelector('.tabs a.tissues').getBoundingClientRect().right <= innerWidth"),
-          f'Issues: a tab after Questions and Review, 6 open with 2 in red (not the assigned one), all on screen ({names})',
+          f'Issues: a tab after Questions and Review, 7 open with 2 in red (not the assigned or sent ones), all on screen ({names})',
           failures)
     tab.click()
     page.wait_for_selector('section.card.issue')
@@ -573,15 +576,56 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     card.locator('button >> text=Decide…').click()
     card.locator('.idecide button[data-v="next"]').click()
     card.locator('.idecide textarea').fill('do it in 0.8.1')
+    # The note is a draft: a redraw (as a refresh does) and a reload keep it, with its box open.
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector('section.card.issue[data-issue="CA#600"] .idecide:not([hidden]) textarea')
+    kept = card.locator('.idecide textarea').input_value()
+    page.reload()
+    page.wait_for_selector('section.card.issue[data-issue="CA#600"] .idecide:not([hidden]) textarea')
+    check(page, kept == 'do it in 0.8.1' and card.locator('.idecide textarea').input_value() == 'do it in 0.8.1',
+          f'Issues: a typed note survives a redraw and a reload ({kept!r})', failures)
+    # While a box has focus, the poll does not redraw the page (a changed ledger would); once it is left, it does.
+    marked = "(() => { const c = document.querySelector('section.card.issue[data-issue=\"CA#600\"]'); return c && c.dataset.mark; })()"
+    card.locator('.idecide textarea').focus()
+    page.evaluate("document.querySelector('section.card.issue[data-issue=\"CA#600\"]').dataset.mark = 'same'")
+    (repo / 'state' / 'ping.json').write_text('{"n": 1}')
+    page.clock.run_for(61_000)
+    page.wait_for_timeout(500)
+    kept_focus = page.evaluate(marked) == 'same' and page.evaluate("document.activeElement.tagName") == 'TEXTAREA'
+    page.evaluate('document.activeElement.blur()')
+    (repo / 'state' / 'ping.json').write_text('{"n": 2}')
+    page.clock.run_for(61_000)
+    for _ in range(50):                                   # wait_for_function evaluates a string, which the CSP refuses
+        if not page.evaluate(marked):
+            break
+        page.wait_for_timeout(100)
+    check(page, kept_focus and not page.evaluate(marked),
+          'Issues: the poll waits while Finbar types, and redraws once he leaves the box', failures)
+    card.locator('.idecide button[data-v="next"]').click()
     card.locator('.idecide button.isend').click()
     page.wait_for_selector('.tabs a.tissues .nb >> text=1')
     sent = [json.loads(f.read_text()) for f in sorted((repo / 'issue_requests').glob('*.json'))]
     check(page, len(sent) == 1 and sent[0]['issue'] == 'CA#600' and sent[0]['triage'] == 'next' and sent[0]['reviewed']
           and sent[0]['text'] == 'do it in 0.8.1',
           f'Issues: Send saves the choice for the ledger and the red count drops to 1 ({sent})', failures)
+    # Sent: what Finbar sent waits there for the owl's answer, also after a reload; it leaves Next release.
+    page.goto(base + '#/issues/sent')
+    page.wait_for_selector('section.card.issue')
+    sent_keys = lambda: page.evaluate("[...document.querySelectorAll('section.card.issue')].map((c) => c.dataset.issue)")
+    first = sent_keys()
+    page.reload()
+    page.wait_for_selector('section.card.issue')
+    second = sent_keys()
+    nxt = page.locator('.switch').first.locator('button', has_text='Next release').inner_text()
+    check(page, sorted(first) == ['CA#600', 'CA#601'] and sorted(second) == sorted(first) and nxt == 'Next release (2)'
+          and page.locator('section.card.issue.blocking').count() == 0,
+          f'Issues: Sent holds what was sent and what the owl has not answered, after a reload too ({first}, {second}, {nxt})',
+          failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-issues-sent.png', full_page=True)
     page.goto(base + '#/issues/all')
     page.wait_for_selector('h3.irepo')
-    check(page, page.locator('section.card.issue').count() == 6 and page.locator('h3.irepo').count() == 2,
+    check(page, page.locator('section.card.issue').count() == 7 and page.locator('h3.irepo').count() == 2,
           'Issues: All lists every issue, grouped by repo', failures)
     page.goto(base + '#/issues/assigned')
     page.wait_for_selector('section.card.issue')

@@ -526,9 +526,12 @@
     document.addEventListener('keydown', esc);
   }
 
+  // A redraw rebuilds the boxes, so a tick waits while Finbar is typing in one (a focused box with text in it; the text
+  // is kept as a draft too). An empty focused box, such as one just sent from, does not hold up the poll.
+  const typing = () => { const a = document.activeElement; return !!(a && a.matches('textarea, input[type=text], input:not([type])') && a.value.trim()); };
   function setPoll(fn, ms) {
     clearInterval(poller);
-    poller = setInterval(() => { if (!document.hidden) fn().catch(() => {}); }, ms);
+    poller = setInterval(() => { if (!document.hidden && !typing()) fn().catch(() => {}); }, ms);
   }
 
   // An answered item that `loop update --reopen` opened again: its answers are for an older version.
@@ -1349,11 +1352,18 @@
     issuesDoc = await getJSON('state/issues.json').catch(() => issuesDoc);
     return issuesDoc;
   }
-  const issueSent = new Map();          // issue key -> {at}: sent from this device, not yet applied by the ledger
-  const issuePending = (r) => issueSent.has(r.key) && !(r.decided_by === 'Finbar' && issuesDoc.generated >= issueSent.get(r.key).at);
+  // issue key -> {at}: sent from this device, not yet applied by the ledger; kept across reloads.
+  const SENT_KEY = 'loop.issues.sent';
+  const issueSent = new Map(Object.entries((() => { try { return JSON.parse(localStorage.getItem(SENT_KEY) || '{}'); } catch (e) { return {}; } })()));
+  const saveSent = () => safeSet(SENT_KEY, JSON.stringify(Object.fromEntries(issueSent)));
+  const issuePending = (r) => issueSent.has(r.key) && !(r.decided_by === 'Finbar' && Date.parse(issuesDoc.generated) >= Date.parse(issueSent.get(r.key).at));
+  // Sent: Finbar's choice or note waits for the owl's answer (a `loop issues set` after it, which makes the owl the
+  // last to decide), or for the ledger to apply it. Closed issues leave the list.
+  const issueWaiting = (r) => issuePending(r) || r.decided_by === 'Finbar';
   // An issue assigned to someone is theirs: it shows only under Assigned (and All), never red.
   const issueMine = (r) => !(r.assignees && r.assignees.length);
-  const issueRed = (r) => issueMine(r) && r.needs_review && !issuePending(r);
+  const issueRed = (r) => issueMine(r) && r.needs_review && !issueWaiting(r);
+  const issueOpen = (r) => issueMine(r) && !issueWaiting(r);
   function issuesTab(tab) {
     const rows = (issuesDoc && issuesDoc.issues) || null;
     if (!rows && tab !== 'issues') return null;
@@ -1365,10 +1375,11 @@
   const TRIAGE_TEXT = (t) => (t == null ? 'untriaged' : t === 'next' ? 'next release' : t);
   const ISSUE_FILTERS = {
     review: ['Needs review', issueRed],
-    untriaged: ['Untriaged', (r) => issueMine(r) && r.triage == null],
-    next: ['Next release', (r) => issueMine(r) && r.triage === 'next'],
-    later: ['Later', (r) => issueMine(r) && r.triage != null && r.triage !== 'next'],
-    easy: ['Easy', (r) => issueMine(r) && r.easy],
+    untriaged: ['Untriaged', (r) => issueOpen(r) && r.triage == null],
+    next: ['Next release', (r) => issueOpen(r) && r.triage === 'next'],
+    later: ['Later', (r) => issueOpen(r) && r.triage != null && r.triage !== 'next'],
+    easy: ['Easy', (r) => issueOpen(r) && r.easy],
+    sent: ['Sent', (r) => issueMine(r) && issueWaiting(r)],
     assigned: ['Assigned', (r) => !issueMine(r)],
     all: ['All', () => true],
   };
@@ -1377,6 +1388,7 @@
     await loadIssues();
     const rows = (issuesDoc && issuesDoc.issues) || [];
     for (const r of rows) if (issueSent.has(r.key) && !issuePending(r)) issueSent.delete(r.key);
+    saveSent();
     filter = ISSUE_FILTERS[filter] ? filter : rows.some(issueRed) ? 'review' : 'all';
     backTo = { hash: `#/issues/${filter}`, label: 'Issues' };
     const sw = el('div', { class: 'switch wrap' }, Object.entries(ISSUE_FILTERS).map(([k, [label, fn]]) =>
@@ -1403,8 +1415,8 @@
   }
   // One issue: its title (a link to GitHub), triage, flags and the owl's note; "Decide…" opens the choices.
   function issueCard(r) {
-    const sent = issuePending(r);
-    const box = el('div', { class: 'idecide', hidden: true });
+    const sent = issueMine(r) && issueWaiting(r);
+    const box = el('div', { class: 'idecide', hidden: !draftGet(`issue.${r.key}`) });
     fillDecide(box, r);
     return el('section', { class: 'card issue' + (issueRed(r) ? ' blocking' : ''), 'data-issue': r.key },
       el('div', { class: 'arow' }, el('span', { class: 'id' }, `#${r.number}`),
@@ -1431,7 +1443,9 @@
       class: v === r.triage ? 'cur' : '', 'data-v': v,
       onclick: (e) => { pick = v; [...opts.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); },
     }, label)));
-    const text = el('textarea', { rows: 2, placeholder: 'A note for the owl (optional): "do it now", "close it", "ask Mohammad".' });
+    const text = el('textarea', { rows: 2, autocomplete: 'off', placeholder: 'A note for the owl (optional): "do it now", "close it", "ask Mohammad".' });
+    text.value = draftGet(`issue.${r.key}`);
+    text.addEventListener('input', () => draftSet(`issue.${r.key}`, text.value));
     const go = el('button', { class: 'isend', onclick: async () => {
       if (!pick && !text.value.trim()) { msg.textContent = 'Choose an option or write a note first.'; return; }
       go.disabled = true;
@@ -1442,6 +1456,8 @@
       const ok = await put(`issue_requests/${stamp()}.json`, new TextEncoder().encode(JSON.stringify(body, null, 1)), `issue ${r.key}`);
       if (!ok) { msg.textContent = 'Not sent: GitHub refused the write. Try again.'; go.disabled = false; return; }
       issueSent.set(r.key, { at });
+      saveSent();
+      draftSet(`issue.${r.key}`, null);
       msg.textContent = 'Sent: the ledger applies it within two minutes and tells the owl.';
       setTimeout(() => { if (location.hash.startsWith('#/issues')) showIssues(location.hash.split('/')[2]); }, 1200);
     } }, 'Send');
