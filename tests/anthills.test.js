@@ -243,7 +243,8 @@ test('GOD is a badger on the surface at the farm\'s left edge, not an anthill, w
   }
   const A = H.layout(AGENTS);
   assert.ok(!A.badger && A.pad === 0, 'without GOD: no badger, no strip');
-  assert.ok(!H.isGod('Goddard') && !H.isGod('MED-god'), 'only GOD or god-...');
+  assert.ok(!H.isGod('Goddard') && !H.isGod('MED-god') && !H.isGod('badgers'), 'only badger, GOD or god-...');
+  assert.ok(H.isGod('badger') && H.isGod('god-agent-efficiency-profiling'), 'its name since T-0445, and the old one');
 });
 
 test('the triage owl sits on the surface at the farm\'s right edge, not an anthill, with no tunnels; the farm widens by its strip', () => {
