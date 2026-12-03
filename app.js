@@ -2897,16 +2897,145 @@
     }
   }
 
+  // ------------------------------------------------------------ message bar (msgbar.js)
+  // Under the header on every screen but Settings. To LOOP by default, or a running session; the screen's context goes
+  // with it as a chip (removed with its ×, back on the next screen). The last message's state comes from its receipt.
+  let barBoard = null;                   // the board tab and half the list drew
+  let barSelected = null;                // the entry last selected on a list (its quick menu)
+  let barEl = null;
+  const BAR_SENT = 'loop.bar.sent';
+  const BAR_DRAFT = 'bar.message';
+
+  function barContext() {
+    const h = location.hash.replace(/^#\/?/, '').split('/');
+    const id = h[0] === 'item' ? h[1] : ['', 'list'].includes(h[0]) ? barSelected : null;
+    const row = id ? index.items.find((x) => x.id === id) : null;
+    return LoopMsgBar.contextOf(location.hash, barBoard, id ? { id, title: row && row.title, section: row && row.section } : null);
+  }
+
+  function buildBar(host) {
+    const to = el('select', { class: 'mb-to', title: 'Send to', 'aria-label': 'Send to' });
+    const ta = el('textarea', { class: 'mb-text', rows: 1, autocomplete: 'off', 'aria-label': 'Message' });
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, 140)}px`; };
+    ta.value = draftGet(BAR_DRAFT);
+    ta.addEventListener('input', () => { draftSet(BAR_DRAFT, ta.value); grow(); });
+    const sendBtn = el('button', { class: 'primary', onclick: () => go() }, 'Send');
+    const meta = el('div', { class: 'mb-meta' });
+    const tick = el('input', { type: 'checkbox' });
+    const urgent = el('label', { class: 'mb-urgent', title: 'Deliver now, despite the usage hold' }, tick, 'Urgent');
+    const status = el('span', { class: 'mb-status', 'aria-live': 'polite' });
+    let rows = [];
+    let ctx = null;
+    let dropped = null;                  // the chip text removed for this screen
+    let timer = null;
+    const sent = () => { try { return JSON.parse(localStorage.getItem(BAR_SENT) || 'null'); } catch (e) { return null; } };
+
+    async function receipt() {
+      const s = sent();
+      if (!s) return null;
+      const p = 'state/message_receipts.json';
+      const rec = tree.paths.has(p) ? await getJSON(p).catch(() => null) : null;
+      return { ...LoopMsgBar.receiptOf(s, rec && rec.receipts), at: s.at };
+    }
+    // Watched every 15 s (a fresh tree) until delivered or failed, for at most an hour.
+    async function watch() {
+      clearTimeout(timer);
+      const r = await receipt();
+      drawMeta(r);
+      if (r && r.state === 'sent' && Date.now() - Date.parse(r.at) < 3600e3) {
+        timer = setTimeout(async () => { await loadTree().catch(() => {}); watch(); }, 15_000);
+      }
+    }
+    function drawMeta(r) {
+      const text = LoopMsgBar.chipText(ctx);
+      const chip = ctx && text !== dropped ? el('span', { class: 'mb-chip', title: 'Sent with the message' },
+        el('span', {}, text),
+        el('button', { title: 'Send without it', 'aria-label': 'Remove context', onclick: () => { dropped = text; drawMeta(r); } }, '×')) : null;
+      // A delivered message's line stays 10 min; one on its way or failed stays until the next send.
+      const shown = r && !(r.state === 'delivered' && Date.now() - Date.parse(r.at) > 600_000);
+      if (shown) { status.textContent = r.text; status.dataset.state = r.state; }
+      meta.replaceChildren(...[chip, heldNow ? urgent : null, shown ? status : null].filter(Boolean));
+    }
+    function say(text, state) {
+      status.textContent = text;
+      status.dataset.state = state;
+      if (!status.isConnected) meta.append(status);
+    }
+    async function go() {
+      const text = ta.value.trim();
+      const r = rows.find((x) => x.name === to.value);
+      if (!text || !r) { say(text ? 'No session to send to.' : 'Type a message first.', 'failed'); return; }
+      const c = ctx && LoopMsgBar.chipText(ctx) !== dropped ? ctx : null;
+      sendBtn.disabled = true;
+      say('Sending…', 'sent');
+      const typed = ta.value;
+      ta.value = '';
+      draftSet(BAR_DRAFT, null);
+      grow();
+      try {
+        const name = await send('messages', r.job, { kind: 'message', to: r.name, text, ...(c ? { context: c } : {}),
+          ...(heldNow && tick.checked ? { urgent: true } : {}) }, []);
+        safeSet(BAR_SENT, JSON.stringify({ file: `messages/${r.job}/${name}`, to: r.name, at: new Date().toISOString() }));
+        tick.checked = false;
+        await watch();
+      } catch (e) {
+        ta.value = typed;
+        draftSet(BAR_DRAFT, typed);
+        grow();
+        say(`Not sent: ${e.message || e}`, 'failed');
+      }
+      sendBtn.disabled = false;
+    }
+    // Enter sends on a computer (Shift+Enter: a new line); on a touch screen Enter is a new line and Send sends.
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); go(); }
+    });
+    to.addEventListener('change', () => { ta.placeholder = `Message ${to.value}…`; });
+    host.replaceChildren(el('div', { class: 'mb-row' }, to, ta, sendBtn), meta);
+
+    return {
+      async update() {
+        const st = tree.paths.has('state/status.json') ? await getJSON('state/status.json').catch(() => null) : null;
+        if (st) {
+          rows = LoopMsgBar.recipients(st.agents, H.roleRank);
+          const keep = to.value || 'LOOP';
+          to.replaceChildren(...(rows.length ? rows.map((r) => el('option', { value: r.name, selected: r.name === keep ? true : null }, r.name))
+            : [el('option', { value: '' }, 'No session')]));
+          if (!rows.some((r) => r.name === keep) && rows.length) to.value = rows[0].name;
+          ta.placeholder = `Message ${to.value || 'LOOP'}…`;
+        }
+        const next = barContext();
+        if (LoopMsgBar.chipText(next) !== LoopMsgBar.chipText(ctx)) dropped = null;   // a new screen: its chip is back
+        ctx = next;
+        grow();
+        await watch();
+      },
+    };
+  }
+
+  // Shown (and built) before a view draws, so views that fill the screen below them (the Tree) measure it in place;
+  // its recipients, chip and state are filled in after.
+  function placeBar() {
+    const host = $('#msgbar');
+    host.hidden = location.hash.startsWith('#/settings') || !cfg.token;
+    if (!host.hidden && !barEl) barEl = buildBar(host);
+  }
+  async function drawBar() {
+    placeBar();
+    if (!$('#msgbar').hidden) await barEl.update();
+  }
+
   async function route(opts) {
-    if (!cfg.token || !cfg.repo) return showSettings();
+    if (!cfg.token || !cfg.repo) { $('#msgbar').hidden = true; return showSettings(); }
     const quiet = !!(opts && opts.quiet);
     const hash = location.hash;
     const h = hash.replace(/^#\/?/, '').split('/');
     if (h[0] === 'mine') { location.replace(`#/manual${h[1] ? '/' + h[1] : ''}`); return; }   // the tab's old name
     if (h[0] === 'hills') { location.replace('#/tree'); return; }                               // the farm is under the tree
     refreshItem = null;
-    if (!quiet) justSent = null;
+    if (!quiet) { justSent = null; barSelected = null; }
     treeWasCached = false;
+    placeBar();
     try {
       const meta = ['status', 'manual', 'tree', 'tasks'].includes(h[0]) ? h[0] : 'work';     // Permission is a tab under Agents
       document.querySelectorAll('.meta a').forEach((a) => a.classList.toggle('on', a.dataset.meta === meta));
@@ -2928,7 +3057,7 @@
       else await showList(h[0] === 'list' ? h[1] : null, h[0] === 'list' ? h[2] : null);
       if (!quiet) window.scrollTo(0, 0);
       drawSide().catch(() => {});
-      drawHeld().catch(() => {});
+      drawHeld().catch(() => {}).then(drawBar).catch(() => {});   // after drawHeld: the bar's Urgent tick follows the hold
       if (treeWasCached && !quiet) revalidate(hash);
     } catch (e) {
       if (e.status === 401 || e.status === 403 || e.status === 404) showSettings(`GitHub said ${e.message}. Check the token and repository.`);

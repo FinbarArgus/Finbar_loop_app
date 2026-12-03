@@ -618,8 +618,8 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .mb-to { padding: 6px 4px; max-width: 34%; min-height: 36px; }
 .mb-text { flex: 1; min-width: 0; resize: none; padding: 6px 10px; min-height: 36px; line-height: 1.4; }
 .mb-row .primary { min-height: 36px; padding: 6px 14px; }
-.mb-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; margin-top: 4px; color: var(--muted); }
-.mb-meta:empty { display: none; }
+/* Its height is kept while empty: the chip arrives after a view has measured the screen (the Tree). */
+.mb-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; margin-top: 4px; color: var(--muted); min-height: 24px; }
 .mb-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; background: var(--soft); color: var(--ink);
   border: 1px solid var(--line); border-radius: 999px; padding: 1px 2px 1px 10px; }
 .mb-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
