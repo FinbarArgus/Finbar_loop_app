@@ -547,6 +547,51 @@ def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_quick_answer(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """Quick answer (Finbar, 2026-12-04): a right-click on a card (on a phone a long-press released without moving)
+    opens a menu of the entry's options; picking one sends the Answer button's record, which the ledger reads."""
+    (tmp / 'quick').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'quick', None)
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/question')
+    page.evaluate('window.LoopApp.route()')
+    card = page.locator('.card[data-id="Q-0001"]')
+    card.wait_for()
+    box = card.bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + 12
+    if label == 'phone':                       # a real touch held past the pair-drag delay, released in place
+        cdp = ctx.new_cdp_session(page)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+        page.wait_for_timeout(700)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    else:
+        card.click(button='right', position={'x': box['width'] / 2, 'y': 12})
+    page.wait_for_selector('.quickmenu .qm-opt')
+    opts = page.locator('.quickmenu .qm-opt').all_inner_texts()
+    check(page, opts == ['Small step', 'Large step'] and page.locator('.quickmenu .qm-open').count() == 1
+          and page.locator('.dragghost').count() == 0 and 'null' not in page.locator('.quickmenu').inner_text(),
+          f'Quick answer: the menu lists the options and Open ({"long-press" if label == "phone" else "right-click"}) {opts}', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-quick-answer.png')
+    page.locator('.quickmenu .qm-opt', has_text='Large step').click()
+    page.wait_for_selector('.notice', state='attached')
+    names = sorted(p.name for p in (repo / 'answers' / 'Q-0001').glob('*.json'))
+    a = json.loads((repo / 'answers' / 'Q-0001' / names[-1]).read_text()) if names else {}
+    check(page, page.locator('.quickmenu').count() == 0 and a.get('choice') == 'Large step'
+          and a.get('answers') == [{'question': 0, 'asked': 'Which step size for the run?', 'choice': 'Large step', 'text': ''}],
+          f'Quick answer: picking an option sends the Answer button\'s record {a}', failures)
+    loop(loop_bin, repo, 'pull')
+    item = json.loads((repo / 'items/Q-0001/item.json').read_text())
+    check(page, item['status'] == 'answered', f'Quick answer: the ledger records it ({item["status"]})', failures)
+    check(page, not errors, f'Quick answer: no page errors {errors}', failures)
+    ctx.close()
+
+
 def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """T-0309: a question posted --about an entry links it at the very top of the question page; the entry links back
     to the question (with its state) at the bottom, above Your review, before and after Finbar sends his review."""
@@ -2596,6 +2641,7 @@ def run(loop_bin, graph, shots):
                 ctx.close()
                 check_file_links(browser, base, repo, vp, label, failures)
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_quick_answer(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
