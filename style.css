@@ -596,3 +596,17 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .badge.iassigned { background: color-mix(in srgb, var(--muted, #888) 18%, transparent); font-weight: 600; }
 .idecide { margin-top: 6px; } .idecide textarea { width: 100%; box-sizing: border-box; margin: 6px 0; }
 .idecide .switch button.cur { outline: 1px dashed var(--muted); }
+
+/* Quick answer: the right-click / long-press menu on a card (app.js quickMenu). */
+.quickmenu { position: fixed; z-index: 60; min-width: 220px; max-width: min(360px, calc(100vw - 8px)); max-height: 70vh; overflow: auto;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; gap: 4px; }
+.quickmenu .qm-head { display: flex; gap: 6px; align-items: baseline; padding: 2px 4px 6px; border-bottom: 1px solid var(--line); }
+.quickmenu .qm-title { font-weight: 600; overflow-wrap: anywhere; }
+.quickmenu .qm-head .id { white-space: nowrap; }
+.quickmenu .qm-group { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+.quickmenu .qm-q { font-size: 13px; color: var(--muted); padding: 2px 4px; }
+.quickmenu .qm-opt, .quickmenu .qm-open { text-align: left; background: transparent; color: var(--ink); border: 0; border-radius: 6px;
+  padding: 8px 10px; font: inherit; cursor: pointer; text-decoration: none; }
+.quickmenu .qm-opt:hover, .quickmenu .qm-open:hover { background: var(--bg); }
+.quickmenu .qm-open { border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; color: var(--muted); }

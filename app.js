@@ -507,9 +507,10 @@
       Object.assign(ghost.style, { width: `${r.width}px`, left: `${r.left}px`, top: `${r.top}px` });
       document.body.append(ghost);
       card.classList.add('dragging');
-      drag = { card, ghost, dx: x - r.left, dy: y - r.top, over: null };
+      drag = { card, ghost, dx: x - r.left, dy: y - r.top, over: null, x0: x, y0: y, moved: false };
     };
     const move = (x, y) => {
+      if (Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.moved = true;
       drag.ghost.style.left = `${x - drag.dx}px`;
       drag.ghost.style.top = `${y - drag.dy}px`;
       const hit = document.elementFromPoint(x, y);
@@ -570,9 +571,66 @@
       if (drag) { e.preventDefault(); move(p.clientX, p.clientY); return; }
       if (timer) { clearTimeout(timer); timer = null; }          // moved before the hold: a scroll
     }, { passive: false });
-    list.addEventListener('touchend', () => { clearTimeout(timer); timer = null; if (drag) end(true); });
+    // A hold released without moving opens the quick-answer menu; a hold then drag pairs two cards.
+    list.addEventListener('touchend', (e) => {
+      clearTimeout(timer); timer = null;
+      if (!drag) return;
+      if (drag.moved) { end(true); return; }
+      const { card, x0, y0 } = drag;
+      e.preventDefault();
+      end(false);
+      quickMenu(card.dataset.id, x0, y0);
+    });
     list.addEventListener('touchcancel', () => { clearTimeout(timer); timer = null; if (drag) end(false); });
-    list.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
+    list.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const card = e.target.closest('.card');
+      if (!drag && card) quickMenu(card.dataset.id, e.clientX, e.clientY);
+    });
+  }
+
+  // Quick answer (Finbar, 2026-12-04): a right-click (long-press on a phone) on a card opens a menu of its answer
+  // options (quickmenu.js); picking one sends what the item page's Answer button would. Open goes to the item.
+  async function quickMenu(id, x, y) {
+    document.querySelectorAll('.quickmenu').forEach((m) => m.remove());
+    const menu = el('div', { class: 'quickmenu', role: 'menu', 'data-id': id }, el('div', { class: 'who' }, 'Loading…'));
+    const close = () => { menu.remove(); document.removeEventListener('keydown', esc); document.removeEventListener('pointerdown', away, true); };
+    const esc = (e) => { if (e.key === 'Escape') close(); };
+    const away = (e) => { if (!menu.contains(e.target)) close(); };
+    document.body.append(menu);
+    const place = () => {
+      const r = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+      menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+    };
+    place();
+    document.addEventListener('keydown', esc);
+    setTimeout(() => document.addEventListener('pointerdown', away, true), 0);
+    let it;
+    try { it = await getJSON(`items/${id}/item.json`); } catch (e) { menu.replaceChildren(el('div', { class: 'who' }, `Not loaded: ${e.message || e}`)); return; }
+    const groups = LoopQuickMenu.menuOf(it, it.bundle ? await bundleGiven(it) : {});
+    const status = el('div', { class: 'who qm-status' });
+    const pick = (g, e) => async () => {
+      menu.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      status.textContent = 'Sending…';
+      try {
+        await send('answers', id, e.body, []);
+        justSent = id;
+        close();
+        notice(`Sent ${id}: ${g.title ? `${g.title}: ` : ''}${e.label}.`, 'ok');
+        route();
+      } catch (err) {
+        status.textContent = `Not sent: ${err.message || err}`;
+        menu.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      }
+    };
+    menu.replaceChildren(...[
+      el('div', { class: 'qm-head' }, el('span', { class: 'id' }, id), el('span', { class: 'qm-title', html: inline(it.title) })),
+      ...groups.map((g) => el('div', { class: 'qm-group' }, g.title ? el('div', { class: 'qm-q', html: inline(g.title) }) : null,
+        ...g.entries.map((e) => el('button', { class: 'qm-opt', role: 'menuitem', title: e.detail || null, onclick: pick(g, e) }, e.label)))),
+      groups.length ? null : el('div', { class: 'who' }, it.status === 'open' ? 'No options to pick here: open it to answer.' : 'Already answered.'),
+      el('a', { class: 'qm-open', role: 'menuitem', href: `#/item/${id}`, onclick: close }, 'Open'), status].filter(Boolean));
+    place();
   }
 
   // The window for a pair: names both entries, offers the two choices (Finbar, C-0098) and a note, and sends it to LOOP.
