@@ -1,7 +1,7 @@
 // Unit tests for quickmenu.js: node --test tests/quickmenu.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { menuOf } = require('../quickmenu.js');
+const { menuOf, reviewChoices } = require('../quickmenu.js');
 
 test('a one-question item: its options, each sending the Answer button\'s record', () => {
   const it = { kind: 'question', status: 'open', title: 'Which step?', options: [{ label: 'Small', detail: 'safer' }, { label: 'Large' }] };
@@ -32,8 +32,33 @@ test('a permission prompt: Approve / Deny as its own buttons send them', () => {
     answers: [{ question: 0, asked: 'Allow Edit?', choice: 'Approve', text: '' }] });
 });
 
-test('nothing to pick: free text, content, collab, or an item no longer open', () => {
+test('a content entry: the Your review choices; Have questions opens the entry instead of sending', () => {
+  const [g] = menuOf({ kind: 'review', status: 'open', category: 'content' });
+  assert.deepEqual(g.entries.map((e) => e.label),
+    ["Understood, don't message the agent", 'Understood', 'Have questions (in the comments)…', 'Not now']);
+  assert.deepEqual(g.entries[0].body, { kind: 'answer', text: '', choice: 'Understood (no send)' });
+  assert.deepEqual([g.entries[2].open, g.entries[2].body], ['Have questions (in the comments)', undefined]);
+});
+
+test('a PR review and a collab entry: their page choices, comment-needing ones opening the entry', () => {
+  const [pr] = menuOf({ kind: 'review', status: 'open', category: 'pr' });
+  assert.deepEqual(pr.entries.map((e) => e.open || e.body.choice), ['Reviewed: fine', 'Needs changes', 'Not now']);
+  assert.equal(pr.entries[1].open, 'Needs changes');
+  const [c] = menuOf({ kind: 'review', status: 'open', category: 'content', collab: {} });
+  assert.deepEqual(c.entries.map((e) => e.open || e.body.choice), ['Update content', 'Send follow-up', 'Accept and close', 'Accept and take down']);
+  assert.deepEqual(c.entries.filter((e) => e.open).map((e) => e.open), ['Send follow-up', 'Accept and take down']);
+});
+
+test('every review kind: the menu offers each choice its page shows (reviewChoices), in order', () => {
+  for (const it of [{ category: 'content' }, { category: 'pr' }, { category: 'content', collab: {} }]) {
+    const { choices, more } = reviewChoices(it);
+    const [g] = menuOf({ kind: 'review', status: 'open', ...it });
+    assert.deepEqual(g.entries.map((e) => e.open || e.body.choice), [...choices, ...more].map((c) => c.value));
+  }
+});
+
+test('nothing to pick: free text, or an item no longer open', () => {
   assert.deepEqual(menuOf({ kind: 'question', status: 'open', title: 'Why?', options: [] }), []);
-  assert.deepEqual(menuOf({ kind: 'review', status: 'open', category: 'content' }), []);
+  assert.deepEqual(menuOf({ kind: 'review', status: 'answered', category: 'content' }), []);
   assert.deepEqual(menuOf({ kind: 'question', status: 'answered', title: 'x', options: [{ label: 'A' }] }), []);
 });
