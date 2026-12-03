@@ -371,9 +371,51 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
     v.wait_for_selector('.empty >> text=does not open')
     check(v, v.locator('.collab-send').count() == 0, 'Shared page: a wrong key opens nothing', failures)
 
+    # T-0461: named people. Add Jarrah and Hugh in the app: each gets their own link; Jarrah's page greets him, sends his
+    # link's token, and what he sends is kept under his name, apart from the open link's.
+    page.locator('.collab-add-names').fill('Jarrah, Hugh')
+    page.locator('.collab-add').click()
+    page.wait_for_selector('.given >> text=Add people: Jarrah, Hugh')
+    ans = [json.loads(f.read_text()) for f in sorted((repo / 'answers' / cid).glob('*.json'))]
+    check(page, ans[-1].get('choice') == 'Add people' and ans[-1].get('people') == ['Jarrah', 'Hugh'],
+          f'Collab entry: Add sends the names {ans[-1]}', failures)
+    loop(loop_bin, repo, 'pull')
+    out = loop(loop_bin, repo, 'collab-sync', **env)
+    people = item()['collab']['people']
+    links = dict(x.split(': ', 1) for x in loop(loop_bin, repo, 'collab-links', cid).splitlines())
+    page.reload()
+    page.wait_for_selector('.collab-person')
+    rows = page.locator('.collab-person').evaluate_all('(rs) => rs.map((r) => [r.querySelector("b").textContent, r.querySelector("code").textContent])')
+    check(page, 'published for Jarrah, Hugh' in out and item()['collab']['version'] == 1
+          and rows == [['Jarrah', links['Jarrah']], ['Hugh', links['Hugh']]]
+          and page.locator('.collab-link code').inner_text() == link,
+          f'Collab entry: a link per person, the open link kept, same version {rows} {out!r}', failures)
+    v.goto(viewer + '.' + people[0]['token'])
+    v.reload()
+    v.wait_for_selector('.collab-for')
+    check(v, 'For Jarrah' in v.locator('.collab-for').inner_text() and not v.locator('.collab-name').is_visible(),
+          'Shared page: a person\'s link greets them by name and asks for no name', failures)
+    v.locator('details.section', has_text='Part 2').locator('summary').click()
+    v.locator('textarea[data-section="Part 2"]').fill('Default values per BC?')
+    if shots:
+        v.screenshot(path=f'{shots}/{label}-collab-person-page.png', full_page=True)
+    v.locator('.collab-send').click()
+    v.wait_for_selector('.collab-send-box .status >> text=Sent back')
+    check(v, sent[-1] == {'page': c['page'], 'name': 'Jarrah', 'who': people[0]['token'],
+                          'entries': [{'section': 'Part 2', 'text': 'Default values per BC?'}]},
+          f'Shared page: a person\'s Send back carries their token {sent[-1]}', failures)
+    loop(loop_bin, repo, 'collab-sync', **env)
+    page.reload()
+    page.wait_for_selector('.collab-group')
+    groups = page.locator('.collab-group').evaluate_all('(gs) => gs.map((g) => [g.dataset.person, g.innerText])')
+    check(page, [g[0] for g in groups] == ['Jarrah', 'Others (open link)'] and 'Default values per BC?' in groups[0][1]
+          and 'Sam' in groups[1][1], f'Collab entry: what each person sent is kept apart, under their name {groups}', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-collab-people.png', full_page=True)
+
     page.locator('.choice-btn[data-choice="Accept and close"]').click()
     page.locator('.answer button.primary').click()
-    page.wait_for_function(f"document.querySelectorAll('.given').length >= 2")
+    page.locator('.given >> text=Accept and close').first.wait_for()
     loop(loop_bin, repo, 'pull')
     loop(loop_bin, repo, 'collab-sync', **env)
     v.goto(viewer)

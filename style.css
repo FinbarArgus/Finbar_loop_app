@@ -543,7 +543,13 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 /* Collab entries: the entry's sharing box in the app, and the shared page (collab.html) */
 .collab-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
 .collab-box h4 { margin: 8px 0 4px; }
-.collab-link code { word-break: break-all; font-size: 12px; }
+.collab-link, .collab-person { margin-top: 6px; }
+.collab-link code, .collab-person code { word-break: break-all; font-size: 12px; }
+.collab-add-box { margin-top: 8px; }
+.collab-add-names { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); }
+.collab-group h5 { margin: 6px 0 2px; }
+.collab-for { margin-bottom: 4px; }
 .collab-fb .choice { font-weight: normal; }
 .collab-more { margin-top: 6px; }
 .collab-entry, .collab-name, .section-note { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 8px; border-radius: 8px;
