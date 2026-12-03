@@ -166,15 +166,7 @@
   // Unsent text, kept in localStorage per box (`draft`: e.g. "item.R-0012.answer", "agent.HIGH-x.message") so a
   // redraw (a poll, coming back to the tab, leaving and reopening a view) never loses it. Cleared on a successful send.
   const DRAFT = 'loop.draft.';
-  const QUIET = 'Understood (no send)';   // the content choice `loop` records without messaging the agent
-  // A collab entry's choices (`loop` COLLAB_*): Update content publishes this version to the shared page; a follow-up
-  // goes to the agent that wrote it; accepting closes the page to new entries; take-down also removes it.
-  const COLLAB = [
-    ['Update content', 'Update content', 'Publishes this version to the shared page, at the same link, within two minutes.'],
-    ['Send follow-up', 'Send follow-up', 'Your comment goes to the agent that wrote the page; the entry stays open.'],
-    ['Accept and close', 'Accept and close', 'Recipients can still read the page, but it takes no new entries.'],
-  ];
-  const COLLAB_MORE = [['Accept and take down', 'Accept and take down', 'Closes the entry and deletes the shared page: the link stops working.']];
+  const { QUIET } = LoopQuickMenu;        // the content choice `loop` records without messaging the agent
   const COLLAB_VIEWER = 'https://finbarargus.github.io/Finbar_loop_app/collab.html';
   // The open link asks for a name; a named person's own link (`loop` collab_link) adds their token after the key.
   const collabLink = (c, person) => (c && c.page && c.key
@@ -593,6 +585,7 @@
 
   // Quick answer (Finbar, 2026-12-04): a right-click (long-press on a phone) on a card opens a menu of its answer
   // options (quickmenu.js); picking one sends what the item page's Answer button would. Open goes to the item.
+  let focusComment = null;               // an item opened from the menu at its comment box (focused once drawn)
   async function quickMenu(id, x, y) {
     document.querySelectorAll('.quickmenu').forEach((m) => m.remove());
     barSelected = id;                    // the message bar's context follows the entry selected
@@ -615,10 +608,18 @@
     const groups = LoopQuickMenu.menuOf(it, it.bundle ? await bundleGiven(it) : {});
     const status = el('div', { class: 'who qm-status' });
     const pick = (g, e) => async () => {
+      if (e.open) {                       // needs a comment: open the entry with the choice picked, at its comment box
+        store(id).set('choice', e.open);
+        focusComment = id;
+        close();
+        location.hash = `#/item/${id}`;
+        return;
+      }
       menu.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       status.textContent = 'Sending…';
       try {
         await send('answers', id, e.body, []);
+        if (it.kind === 'review' && !it.bundle) store(id).set('choice', null);   // the page's pick, as Send review clears it
         justSent = id;
         close();
         notice(`Sent ${id}: ${g.title ? `${g.title}: ` : ''}${e.label}.`, 'ok');
@@ -1300,17 +1301,13 @@
       extra = { el: done, value: () => pend().length > 0, ready: () => true };
     } else if (it.kind === 'review') {
       // The choice is kept in the item's store, so a redraw (a poll, a new version) never drops it before Send.
-      // QUIET is recorded but loop-cron sends the agent nothing, unless a comment is typed too (`loop` QUIET).
-      const choices = it.collab ? COLLAB : it.category === 'content'
-        ? [[QUIET, "Understood, don't message the agent", 'Recorded when you press Send review; the agent gets no message (a comment is still sent).'],
-          ['Understood'], ['Have questions (in the comments)'], ['Not now']]
-        : [['Reviewed: fine'], ['Needs changes'], ['Not now']];
-      const more = it.collab ? COLLAB_MORE : [];
+      // The choices are quickmenu.js reviewChoices, shared with the list's quick-answer menu.
+      const { choices, more } = LoopQuickMenu.reviewChoices(it);
       const all = [...choices, ...more];
-      const labelOf = (v) => (all.find(([x]) => x === v) || [v, v])[1] || v;
-      reviewChoice = all.some(([v]) => v === st.get('choice')) ? st.get('choice') : null;
+      const labelOf = (v) => (all.find((c) => c.value === v) || { label: v }).label;
+      reviewChoice = all.some((c) => c.value === st.get('choice')) ? st.get('choice') : null;
       const btns = [];
-      const btn = ([value, label, detail]) => {
+      const btn = ({ value, label, detail }) => {
         const b = el('button', { class: 'choice-btn' + (reviewChoice === value ? ' on' : ''), 'data-choice': value, onclick: () => {
           reviewChoice = reviewChoice === value ? null : value;
           st.set('choice', reviewChoice);
@@ -1322,7 +1319,7 @@
         return b;
       };
       const opts = el('div', { class: 'choices' }, choices.map(btn));
-      const moreBox = more.length ? el('details', { class: 'collab-more', open: more.some(([v]) => v === reviewChoice) ? true : null },
+      const moreBox = more.length ? el('details', { class: 'collab-more', open: more.some((c) => c.value === reviewChoice) ? true : null },
         el('summary', {}, 'More'), el('div', { class: 'choices' }, more.map(btn))) : null;
       extra = { el: moreBox ? el('div', {}, opts, moreBox) : opts, value: () => reviewChoice || sectionRows().length > 0, ready: () => true };
     } else {
@@ -2914,8 +2911,14 @@
       const meta = ['status', 'manual', 'tree', 'tasks'].includes(h[0]) ? h[0] : 'work';     // Permission is a tab under Agents
       document.querySelectorAll('.meta a').forEach((a) => a.classList.toggle('on', a.dataset.meta === meta));
       if (VIEW_NAMES[h[0]]) backTo = { hash, label: VIEW_NAMES[h[0]] };
-      if (h[0] === 'item' && h[1]) await showItem(h[1]);
-      else if (h[0] === 'status') await showStatus();
+      if (h[0] === 'item' && h[1]) {
+        await showItem(h[1]);
+        if (focusComment === h[1]) {
+          focusComment = null;
+          const box = main().querySelector('section.answer .composer textarea');
+          if (box) { box.scrollIntoView({ block: 'center' }); box.focus({ preventScroll: true }); }
+        }
+      } else if (h[0] === 'status') await showStatus();
       else if (h[0] === 'tasks') await showTasks();
       else if (h[0] === 'permission') await showPermission();
       else if (h[0] === 'issues') await showIssues(h[1]);
