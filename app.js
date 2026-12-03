@@ -173,30 +173,74 @@
   ];
   const COLLAB_MORE = [['Accept and take down', 'Accept and take down', 'Closes the entry and deletes the shared page: the link stops working.']];
   const COLLAB_VIEWER = 'https://finbarargus.github.io/Finbar_loop_app/collab.html';
-  const collabLink = (c) => (c && c.page && c.key ? `${COLLAB_VIEWER}#${c.page}.${c.key}` : null);
+  // The open link asks for a name; a named person's own link (`loop` collab_link) adds their token after the key.
+  const collabLink = (c, person) => (c && c.page && c.key
+    ? `${COLLAB_VIEWER}#${c.page}.${c.key}${person ? `.${person.token}` : ''}` : null);
 
-  // A collab entry's sharing state, its link and what recipients sent back.
+  // A collab entry's sharing state, its links (one per named person, and the open one), adding people, and what
+  // recipients sent back, under each person's name.
   function collabBox(it) {
     const c = it.collab;
+    const people = c.people || [];
     const link = collabLink(c);
+    const live = link && !c.take_down;
     const state = c.closed ? (c.take_down ? 'Taken down: the link no longer works.' : 'Closed: readable, takes no new entries.')
       : link ? `Shared, version ${c.version || 1}${c.published ? `, published ${age(c.published)} ago` : ''}.`
-        : c.publish_requested ? 'Publishing: the link appears here within two minutes.'
-          : 'Not shared yet: choose Update content and press Send review to publish it.';
-    const status = el('span', { class: 'who' });
-    const copy = link && !c.take_down ? el('button', { class: 'ghost collab-copy', onclick: async () => {
-      try { await navigator.clipboard.writeText(link); status.textContent = ' Link copied.'; }
-      catch { status.textContent = ' Copy failed: select the link below.'; }
-    } }, 'Copy link') : null;
+        : c.publish_requested || c.people_changed ? 'Publishing: the links appear here within two minutes.'
+          : 'Not shared yet: choose Update content and press Send review, or add people below.';
+    const linkRow = (label, url, cls, button) => {
+      const status = el('span', { class: 'who' });
+      const copy = el('button', { class: 'ghost collab-copy', onclick: async () => {
+        try { await navigator.clipboard.writeText(url); status.textContent = ' Link copied.'; }
+        catch { status.textContent = ' Copy failed: select the link below.'; }
+      } }, button);
+      return el('div', { class: cls },
+        el('div', { class: 'brow' }, el('b', {}, label), el('span', { class: 'grow' }), copy, status),
+        el('code', {}, url));
+    };
+    const links = live ? [
+      ...people.map((p) => linkRow(p.name, collabLink(c, p), 'collab-person', `Copy ${p.name}'s link`)),
+      linkRow(people.length ? 'Anyone (asks for a name)' : 'Link', link, 'collab-link', people.length ? 'Copy open link' : 'Copy link'),
+    ] : people.length && !c.closed ? [el('div', { class: 'who collab-people' }, `For ${people.map((p) => p.name).join(', ')}: their links appear once it is shared.`)] : [];
+    let add = null;
+    if (!c.closed) {
+      const names = el('input', { class: 'collab-add-names', type: 'text', placeholder: 'Names, separated by commas' });
+      const said = el('span', { class: 'who' });
+      const go = el('button', { class: 'ghost collab-add', onclick: async () => {
+        const list = names.value.split(',').map((n) => n.trim()).filter(Boolean);
+        if (!list.length) { said.textContent = ' Type a name first.'; return; }
+        go.disabled = true;
+        try {
+          await send('answers', it.id, { kind: 'answer', text: '', choice: 'Add people', people: list }, []);
+          names.value = '';
+          await redraw();             // the sent answer shows below; their links appear here within two minutes
+        } catch (e) {
+          said.textContent = ` Not added: ${e.message}`;
+        } finally {
+          go.disabled = false;
+        }
+      } }, 'Add');
+      add = el('div', { class: 'collab-add-box' },
+        el('div', { class: 'who' }, 'Share with named people: each gets their own link, and what they send back is kept under their name. Adding people shares the page.'),
+        el('div', { class: 'brow' }, names, go), said);
+    }
     const fb = c.feedback || [];
+    const fbRow = (f) => el('div', { class: 'given collab-fb' },
+      el('div', { class: 'who' }, `${f.name} · ${age(f.at)} ago`),
+      ...f.entries.map((x) => el('div', { class: 'choice' }, x.section ? el('b', {}, `${x.section}: `) : null, x.text)));
+    // With named people: one group per person (in the order they were added), then the open link's.
+    const groups = people.length
+      ? [...people.map((p) => [p.name, fb.filter((f) => f.person === p.name)]),
+        ['Others (open link)', fb.filter((f) => !f.person)]].filter(([, xs]) => xs.length)
+      : [];
     return el('div', { class: 'collab-box' },
-      el('div', { class: 'brow' }, el('b', {}, 'Collab'), el('span', { class: 'who collab-state' }, ` ${state}`),
-        el('span', { class: 'grow' }), copy, status),
-      link && !c.take_down ? el('div', { class: 'collab-link' }, el('code', {}, link)) : null,
+      el('div', { class: 'brow' }, el('b', {}, 'Collab'), el('span', { class: 'who collab-state' }, ` ${state}`)),
+      ...links, add,
       el('h4', {}, fb.length ? `Sent back (${fb.length})` : 'Nothing sent back yet'),
-      ...fb.map((f) => el('div', { class: 'given collab-fb' },
-        el('div', { class: 'who' }, `${f.name} · ${age(f.at)} ago`),
-        ...f.entries.map((x) => el('div', { class: 'choice' }, x.section ? el('b', {}, `${x.section}: `) : null, x.text)))));
+      ...(people.length
+        ? groups.map(([name, xs]) => el('div', { class: 'collab-group', 'data-person': name },
+          el('h5', {}, `${name} (${xs.length})`), ...xs.map(fbRow)))
+        : fb.map(fbRow)));
   }
   const draftGet = (key) => (key ? safeGet(DRAFT + key) : '');
   const draftSet = (key, v) => { if (key) safeSet(DRAFT + key, v ? v : null); };
@@ -1136,7 +1180,7 @@
       shown.push(el('div', { class: 'given' }, el('div', { class: 'who' }, `Your answer · ${age(a.at)} ago`),
         ...rows, ...(a.sections || []).map((x) => el('div', { class: 'choice' }, el('b', {}, `${x.section}: `), x.text)),
         ...(a.prs || []).map((r) => el('div', { class: 'choice' }, `${r.repo} #${r.pr}: ${r.verdict}`, r.text ? ` — ${r.text}` : '')),
-        a.choice ? el('div', { class: 'choice' }, a.choice) : null,
+        a.choice ? el('div', { class: 'choice' }, a.choice, a.people ? `: ${a.people.join(', ')}` : '') : null,
         a.text ? el('div', { html: inline(a.text) }) : null,
         el('div', { class: 'thumbs' }, (a.images || []).map((n) => {
           const img = el('img', { alt: '' });

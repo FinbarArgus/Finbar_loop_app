@@ -1,7 +1,9 @@
-// The shared page of a collab entry (collab.html#<page>.<key>). `loop collab-sync` publishes the entry as
-// collab/<page>/page.bin: a 12-byte nonce, then the AES-GCM ciphertext of {title, blocks, macros, files, closed,
-// relay}. The key is only in the link's #fragment, which the browser never sends to a server. Recipients write an
-// entry under each section and Send back; the relay saves it for the loop. A closed page is read-only.
+// The shared page of a collab entry (collab.html#<page>.<key>, or #<page>.<key>.<token>: a named person's own link).
+// `loop collab-sync` publishes the entry as collab/<page>/page.bin: a 12-byte nonce, then the AES-GCM ciphertext of
+// {title, blocks, macros, files, closed, relay, people}. The key is only in the link's #fragment, which the browser
+// never sends to a server. Recipients write an entry under each section and Send back; the relay saves it for the
+// loop. `people` maps a token's hash to its person's name: their page greets them and sends their token (`who`), so
+// what they send is kept under their name. A closed page is read-only.
 (function () {
   'use strict';
   const R = window.LoopRender;
@@ -28,9 +30,15 @@
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
-  // Remembered per page in this browser, so a reload keeps what was typed.
-  const store = (page) => {
-    const k = `loop.collab.${page}`;
+  // The first 16 hex digits of the token's SHA-256 (`loop` token_id).
+  async function tokenId(token) {
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
+    return Array.from(h.slice(0, 8), (x) => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Remembered per page and person in this browser, so a reload keeps what was typed.
+  const store = (page, token) => {
+    const k = `loop.collab.${page}${token ? `.${token}` : ''}`;
     const all = () => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
     return {
       get: (n) => all()[n],
@@ -38,7 +46,7 @@
     };
   }
 
-  function draw(page, b) {
+  function draw(page, token, person, b) {
     document.title = b.title;
     R.setMacros(b.macros);
     const urls = {};
@@ -50,7 +58,7 @@
       }
       return urls[name];
     };
-    const st = store(page);
+    const st = store(page, token);
     const ctx = { fileUrl, store: { get: (n) => st.get(`r.${n}`), set: (n, v) => st.set(`r.${n}`, v) } };
     const body = el('div', { class: 'blocks' });
     R.blocks(body, b.blocks, ctx);
@@ -69,14 +77,15 @@
       });
     }
     const head = [el('h2', { html: R.inline(b.title) }),
-      el('div', { class: 'who' }, `Version ${b.version || 1}${b.at ? `, ${new Date(b.at).toLocaleDateString()}` : ''}`)];
+      el('div', { class: 'who' }, `Version ${b.version || 1}${b.at ? `, ${new Date(b.at).toLocaleDateString()}` : ''}`),
+      person ? el('div', { class: 'who collab-for' }, `For ${person}: what you send back is kept under your name.`) : null];
     if (b.closed) {
       main.replaceChildren(...head, el('div', { class: 'callout' }, 'This page is closed, thanks: it takes no new entries.'), body);
       R.fitWide(main);
       return;
     }
-    const name = el('input', { class: 'collab-name', type: 'text', placeholder: 'Your name', maxlength: 100 });
-    name.value = st.get('name') || '';
+    const name = el('input', { class: 'collab-name', type: 'text', placeholder: 'Your name', maxlength: 100, hidden: !!person });
+    name.value = person || st.get('name') || '';
     name.addEventListener('input', () => st.set('name', name.value));
     const status = el('div', { class: 'status' });
     const send = el('button', { class: 'primary collab-send', onclick: async () => {
@@ -87,7 +96,7 @@
       status.textContent = 'Sending…';
       try {
         const r = await fetch(b.relay, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ page, name: name.value.trim(), entries }) });
+          body: JSON.stringify({ page, name: name.value.trim(), ...(token ? { who: token } : {}), entries }) });
         const res = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(res.error || `error ${r.status}`);
         boxes.forEach((t) => { t.value = ''; });
@@ -105,7 +114,11 @@
     R.fitWide(main);
   }
 
-  const [page, key] = location.hash.slice(1).split('.');
+  const [page, key, token] = location.hash.slice(1).split('.');
   if (!page || !key) fail('This link is incomplete: copy the whole link, including the part after #.');
-  else open(page, key).then((b) => draw(page, b)).catch((e) => fail(e.message));
+  else {
+    open(page, key)
+      .then(async (b) => draw(page, token, token ? (b.people || {})[await tokenId(token)] || null : null, b))
+      .catch((e) => fail(e.message));
+  }
 })();
