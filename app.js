@@ -139,7 +139,9 @@
       names.push(name);
     }
     const doc = { id, ...body, images: names, at: new Date().toISOString(), device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
-    await put(`${dir}/${id}/${ts}.json`, new TextEncoder().encode(JSON.stringify(doc, null, 1)), `${id}: ${dir === 'answers' ? 'answer' : 'detail request'}`);
+    const ok = await put(`${dir}/${id}/${ts}.json`, new TextEncoder().encode(JSON.stringify(doc, null, 1)),
+      `${id}: ${{ answers: 'answer', messages: 'message' }[dir] || 'detail request'}`);
+    if (!ok) throw new Error('GitHub refused the write. Try again.');
     return `${ts}.json`;
   }
 
@@ -593,6 +595,8 @@
   // options (quickmenu.js); picking one sends what the item page's Answer button would. Open goes to the item.
   async function quickMenu(id, x, y) {
     document.querySelectorAll('.quickmenu').forEach((m) => m.remove());
+    barSelected = id;                    // the message bar's context follows the entry selected
+    drawBar();
     const menu = el('div', { class: 'quickmenu', role: 'menu', 'data-id': id }, el('div', { class: 'who' }, 'Loading…'));
     const close = () => { menu.remove(); document.removeEventListener('keydown', esc); document.removeEventListener('pointerdown', away, true); };
     const esc = (e) => { if (e.key === 'Escape') close(); };
@@ -819,6 +823,7 @@
     }
     const waiting = lastWaiting;
     const label = SECTIONS.find(([k]) => k === tab)[1];
+    barBoard = { tab, half };
     backTo = half === 'now' ? { hash: `#/list/${tab}`, label } : { hash: `#/list/${tab}/${half}`, label: `${label}: ${HALF_NAMES[half]}` };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
     // Filters inside a tab; an item can match several (a ready entry that blocks is under Blocking and Ready).
