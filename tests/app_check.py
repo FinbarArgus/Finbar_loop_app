@@ -588,8 +588,59 @@ def check_quick_answer(browser, base, loop_bin, tmp, vp, label, shots, failures)
     loop(loop_bin, repo, 'pull')
     item = json.loads((repo / 'items/Q-0001/item.json').read_text())
     check(page, item['status'] == 'answered', f'Quick answer: the ledger records it ({item["status"]})', failures)
+
+    # T-0529: every entry kind with answer choices on its page offers the same choices in the menu (a content entry,
+    # a PR review, a collab entry, a batch question); those needing a comment end in "…" and open the page instead.
+    (tmp / 'quick' / 'c.json').write_text(json.dumps({'title': 'Calibration results', 'blocks': [{'type': 'text', 'md': 'Fit.'}]}))
+    content = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-session-a', '--importance', 'med',
+                   '--spec', str(tmp / 'quick' / 'c.json')).strip()
+    collab = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-session-a', '--importance', 'low', '--collab',
+                  '--spec', str(tmp / 'quick' / 'c.json')).strip()
+    rows = json.loads((repo / 'index.json').read_text())['items']
+    pr = next(r['id'] for r in rows if r.get('category') == 'pr' and r['status'] == 'open')
+    batch = next(r['id'] for r in rows if r['title'] == 'Two set-up choices')
+
+    def menu_for(iid, tab):
+        page.goto(base + f'#/list/{tab}')
+        page.evaluate('window.LoopApp.route()')
+        c = page.locator(f'.card[data-id="{iid}"]')
+        c.wait_for()
+        c.click(button='right', position={'x': 20, 'y': 12})
+        page.wait_for_selector(f'.quickmenu[data-id="{iid}"] .qm-opt')
+        return page.locator('.quickmenu .qm-opt').all_inner_texts()
+
+    for iid, tab in ((content, 'review'), (pr, 'review'), (collab, 'review'), (batch, 'question')):
+        page.goto(base + f'#/item/{iid}')
+        page.evaluate('window.LoopApp.route()')
+        page.wait_for_selector('#main .choice-btn')
+        on_page = [t.strip() for t in page.locator('#main .choice-btn b').all_text_contents()]   # More's are hidden
+        in_menu = [t.removesuffix('…') for t in menu_for(iid, tab)]
+        check(page, in_menu == on_page, f'Quick answer: {iid}\'s menu matches its page\'s choices: menu {in_menu}, page {on_page}', failures)
+        if iid == content and shots:
+            page.screenshot(path=f'{shots}/{label}-quick-review.png')
+        page.keyboard.press('Escape')
+
+    # A choice that needs a comment opens the entry with it picked, at the comment box, and sends nothing.
+    menu_for(content, 'review')
+    page.locator('.quickmenu .qm-opt', has_text='Have questions').click()
+    page.wait_for_selector('.choice-btn.on')
+    focused = page.evaluate("document.activeElement && document.activeElement.closest('section.answer') !== null")
+    check(page, location_hash(page) == f'#/item/{content}' and page.locator('.choice-btn.on b').inner_text() == 'Have questions (in the comments)'
+          and focused and not (repo / 'answers' / content).exists(),
+          f'Quick answer: Have questions opens {content} with it picked, comment box focused, nothing sent', failures)
+    # A plain choice is sent as Send review records it.
+    menu_for(content, 'review')
+    page.locator('.quickmenu .qm-opt', has_text="don't message").click()
+    page.wait_for_selector('.notice', state='attached')
+    sent = [json.loads(p.read_text()) for p in sorted((repo / 'answers' / content).glob('*.json'))]
+    check(page, [a.get('choice') for a in sent] == ['Understood (no send)'] and sent[0].get('text') == '',
+          f'Quick answer: "Understood, don\'t message the agent" records the quiet choice {sent}', failures)
     check(page, not errors, f'Quick answer: no page errors {errors}', failures)
     ctx.close()
+
+
+def location_hash(page):
+    return page.evaluate('location.hash')
 
 
 def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
