@@ -610,3 +610,20 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
   padding: 8px 10px; font: inherit; cursor: pointer; text-decoration: none; }
 .quickmenu .qm-opt:hover, .quickmenu .qm-open:hover { background: var(--bg); }
 .quickmenu .qm-open { border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; color: var(--muted); }
+
+/* Message bar (msgbar.js, app.js drawBar): under the header on every screen. */
+.msgbar { max-width: 860px; margin: 8px auto 0; padding: 0 16px; }
+.mb-row { display: flex; gap: 6px; align-items: flex-end; }
+.mb-to, .mb-text { font: inherit; font-size: 15px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.mb-to { padding: 6px 4px; max-width: 34%; min-height: 36px; }
+.mb-text { flex: 1; min-width: 0; resize: none; padding: 6px 10px; min-height: 36px; line-height: 1.4; }
+.mb-row .primary { min-height: 36px; padding: 6px 14px; }
+/* Its height is kept while empty: the chip arrives after a view has measured the screen (the Tree). */
+.mb-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; margin-top: 4px; color: var(--muted); min-height: 24px; }
+.mb-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; background: var(--soft); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 2px 1px 10px; }
+.mb-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-chip button { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 6px; }
+.mb-urgent { display: inline-flex; gap: 4px; align-items: center; }
+.mb-status[data-state=delivered] { color: var(--ok); }
+.mb-status[data-state=failed] { color: var(--bad); }

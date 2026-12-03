@@ -887,6 +887,73 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_message_bar(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-0526 (Finbar, 2026-12-04): a message bar on every screen but Settings. It sends to LOOP by default, or to a
+    running session; the screen's context (tab, entry) goes with it as a chip, which can be removed; the bar shows the
+    message sent, then delivered once state/message_receipts.json (written by `loop deliver-messages`) says so."""
+    (tmp / 'bar').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'bar', None)
+    stp = repo / 'state' / 'status.json'
+    st = json.loads(stp.read_text())
+    row = lambda name, **x: {'name': name, 'job': name.lower()[:8], 'state': 'working', 'running': True, 'items': [],
+                             'updated': '2026-12-03T09:00:00+13:00', **x}
+    st['agents'] = [row('LOW-b'), row('HIGH-a'), row('stopped-c', running=False), row('LOOP', loop=True)]
+    stp.write_text(json.dumps(st))
+    cid = next(r['id'] for r in json.loads((repo / 'index.json').read_text())['items'] if r['title'] == 'Run under way')
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    sent = lambda job: [json.loads(p.read_text()) for p in sorted((repo / 'messages' / job).glob('*.json'))] if (repo / 'messages' / job).exists() else []
+
+    page.goto(base + f'#/item/{cid}')
+    page.wait_for_selector('#msgbar .mb-chip')
+    names = page.locator('#msgbar .mb-to option').all_inner_texts()
+    chip = page.locator('#msgbar .mb-chip span').inner_text()
+    check(page, names == ['LOOP', 'HIGH-a', 'LOW-b'] and chip == f'Review · {cid} Run under way' and page.locator('#msgbar').is_visible(),
+          f'Message bar: LOOP first, then running sessions by priority {names}; the chip names the entry "{chip}"', failures)
+    page.locator('#msgbar .mb-text').fill('Why is this run slow?')
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-message-bar.png')
+    page.locator('#msgbar button.primary').click()
+    page.locator('#msgbar .mb-status', has_text='Sent to LOOP').wait_for()
+    got = sent('loop')
+    check(page, len(got) == 1 and got[0]['to'] == 'LOOP' and got[0]['text'] == 'Why is this run slow?'
+          and got[0]['context'] == {'tab': 'Review', 'id': cid, 'title': 'Run under way'} and 'urgent' not in got[0]
+          and page.locator('#msgbar .mb-text').input_value() == '',
+          f'Message bar: the message goes to LOOP with its context {got}', failures)
+    if label == 'computer':              # the bar rereads the receipts every 15 s while a message is on its way
+        name = sorted(p.name for p in (repo / 'messages' / 'loop').glob('*.json'))[0]
+        (repo / 'state' / 'message_receipts.json').write_text(json.dumps(
+            {'receipts': {f'messages/loop/{name}': {'state': 'delivered', 'at': '2026-12-04T00:00:00Z'}}}))
+        page.locator('#msgbar .mb-status[data-state=delivered]', has_text='Delivered to LOOP').wait_for(timeout=25_000)
+        if shots:
+            page.screenshot(path=f'{shots}/{label}-message-bar-delivered.png')
+
+    # Another screen: its own chip. Removed, the message goes without context; another session can be picked.
+    page.goto(base + '#/status')
+    page.wait_for_selector('.aprio')
+    page.locator('#msgbar .mb-chip span', has_text='Status').wait_for()
+    page.locator('#msgbar .mb-chip button').click()
+    page.locator('#msgbar .mb-to').select_option('HIGH-a')
+    page.locator('#msgbar .mb-text').fill('Do test 15 first.')
+    page.locator('#msgbar button.primary').click()
+    page.locator('#msgbar .mb-status', has_text='Sent to HIGH-a').wait_for()
+    got = sent('high-a')
+    check(page, len(got) == 1 and got[0]['to'] == 'HIGH-a' and 'context' not in got[0] and page.locator('#msgbar .mb-chip').count() == 0,
+          f'Message bar: chip removed, sent to the session picked without context {got}', failures)
+    page.goto(base + '#/list/question')
+    page.locator('#msgbar .mb-chip span', has_text='Questions').wait_for()
+    check(page, page.locator('#msgbar .mb-to').input_value() == 'HIGH-a', 'Message bar: the chip is back on the next screen; the recipient stays', failures)
+    page.goto(base + '#/settings')
+    page.wait_for_selector('.settings')
+    check(page, not page.locator('#msgbar').is_visible(), 'Message bar: hidden on Settings', failures)
+    check(page, not errors, f'Message bar: no page errors {errors}', failures)
+    ctx.close()
+
+
 def check_priorities(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """The Status tab: each session (not LOOP) has a high / med / low control showing its priority (the store's, else
     its name's prefix). A tap saves priority_requests/<stamp>.json, shows at once (the choice, "sent", the new order)
@@ -1910,6 +1977,7 @@ def run(loop_bin, graph, shots):
                 segw = lambda: page.evaluate("""() => Math.max(...[...document.querySelectorAll('.gview .tree .hits [data-k="seg"]')]
                     .map((n) => n.getBoundingClientRect().width))""")
                 page.evaluate("document.querySelectorAll('.gview .tree .hits [data-k=creature], .gview .tree .hits [data-k=bird]').forEach((n) => n.remove())")  # they cover this tree
+                page.evaluate('window.scrollTo(0, 0)')   # an element screenshot may have scrolled the view under the header
                 v = page.locator('.gview').bounding_box()
                 if label == 'computer':
                     page.mouse.click(v['x'] + 3, v['y'] + 3)                                 # open ground: unpin
@@ -2697,6 +2765,7 @@ def run(loop_bin, graph, shots):
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_message_bar(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
             page = ctx.new_page()
