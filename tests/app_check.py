@@ -505,6 +505,44 @@ def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
     got = show('sending', ['Now2', 'Sending0', 'Later0'])
     check(page, got == ['Now2', 'Sending0', 'Later0'] and page.locator('.card').count() == 0,
           f'Sending: closing it takes it out for good {got}', failures)
+
+    # An "Update content" tap on a collab entry is recorded, never delivered: once the ledger has read it, not Sending.
+    (tmp / 'sending' / 'c.json').write_text(json.dumps({'title': 'Shared page', 'blocks': [{'type': 'text', 'md': 'x'}]}))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-session-a', '--importance', 'low', '--collab',
+               '--spec', str(tmp / 'sending' / 'c.json')).strip()
+    time.sleep(1.1)
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    (repo / 'answers' / cid).mkdir(parents=True, exist_ok=True)
+    (repo / 'answers' / cid / f'{stamp}-upd.json').write_text(json.dumps({'id': cid, 'kind': 'answer', 'choice': 'Update content', 'text': ''}))
+    time.sleep(1.1)                       # the ledger reads it a second or more later
+    loop(loop_bin, repo, 'pull')
+    row = {r['id']: r for r in json.loads((repo / 'index.json').read_text())['items']}[cid]
+    page.goto(base + f'#/item/{cid}')
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector(f'.item-head .id >> text={cid}')
+    check(page, not row['sending'] and page.locator('.item-head .badge.sending').count() == 0,
+          f'Sending: an Update content tap the ledger has read is not Sending (index {row["sending"]})', failures)
+
+    # Once shared, its links show with a Links sent button; only pressing it moves the entry to Sending (Finbar, 4 Dec).
+    ip = repo / 'items' / cid / 'item.json'
+    it = json.loads(ip.read_text())
+    it['collab'].update(page='pg1', key='k1', version=1, published=it['collab']['since'])   # as collab-sync publishes
+    ip.write_text(json.dumps(it))
+    loop(loop_bin, repo, 'pull')
+    page.goto(base + f'#/item/{cid}')
+    page.evaluate('window.LoopApp.route()')
+    page.wait_for_selector('.collab-links-sent')
+    check(page, page.locator('.collab-link').count() == 1 and page.locator('.item-head .badge.sending').count() == 0,
+          'Sending: a shared collab entry shows its link and a Links sent button, and is not Sending', failures)
+    page.locator('.collab-links-sent').click()
+    page.wait_for_selector('.collab-sent')
+    check(page, page.locator('.item-head .badge.sending', has_text='waiting on HIGH-session-a').count() == 1,
+          'Sending: Links sent moves it to Sending at once', failures)
+    time.sleep(1.1)
+    loop(loop_bin, repo, 'pull')
+    row = {r['id']: r for r in json.loads((repo / 'index.json').read_text())['items']}[cid]
+    check(page, row['sending'] and json.loads(ip.read_text())['collab'].get('links_sent'),
+          'Sending: the ledger agrees after Links sent (index sending, collab.links_sent)', failures)
     check(page, not errors, f'Sending: no page errors {errors}', failures)
     ctx.close()
 

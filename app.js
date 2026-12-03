@@ -129,8 +129,9 @@
     + '-' + Math.random().toString(36).slice(2, 5);
 
   // Save images first, then the JSON that names them, so LOOP never sees a JSON before its images.
-  async function send(dir, id, body, images) {
-    const ts = stamp();
+  // `tail` ends the file name before .json: "-sent" names a collab entry's Links sent (sending.js LINKS_SENT).
+  async function send(dir, id, body, images, tail = '') {
+    const ts = stamp() + tail;
     const names = [];
     for (let k = 0; k < images.length; k++) {
       const name = `${ts}-${k}.${images[k].ext}`;
@@ -202,6 +203,31 @@
       ...people.map((p) => linkRow(p.name, collabLink(c, p), 'collab-person', `Copy ${p.name}'s link`)),
       linkRow(people.length ? 'Anyone (asks for a name)' : 'Link', link, 'collab-link', people.length ? 'Copy open link' : 'Copy link'),
     ] : people.length && !c.closed ? [el('div', { class: 'who collab-people' }, `For ${people.map((p) => p.name).join(', ')}: their links appear once it is shared.`)] : [];
+    // Links sent: once Finbar has sent these links himself, the entry moves to Sending (sending.js).
+    let linksSent = null;
+    if (live && !c.closed) {
+      const last = filesIn(`answers/${it.id}`).filter((n) => n.endsWith(LoopSending.LINKS_SENT)).pop();
+      const m = last && last.match(SENT_NAME);
+      if (m) {
+        const at = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toISOString();
+        linksSent = el('div', { class: 'who collab-sent' }, `You sent the links ${age(at)} ago: in Sending until ${it.from.name} responds.`);
+      } else {
+        const said = el('span', { class: 'who' });
+        const go = el('button', { class: 'ghost collab-links-sent', onclick: async () => {
+          go.disabled = true;
+          try {
+            await send('answers', it.id, { kind: 'answer', text: '', choice: 'Links sent' }, [], '-sent');
+            await redraw();
+          } catch (e) {
+            said.textContent = ` Not recorded: ${e.message}`;
+            go.disabled = false;
+          }
+        } }, 'Links sent');
+        linksSent = el('div', { class: 'collab-sent-box' },
+          el('div', { class: 'who' }, 'Press once you have sent these links: the entry then moves to Sending.'),
+          el('div', { class: 'brow' }, go, said));
+      }
+    }
     let add = null;
     if (!c.closed) {
       const names = el('input', { class: 'collab-add-names', type: 'text', placeholder: 'Names, separated by commas' });
@@ -235,7 +261,7 @@
       : [];
     return el('div', { class: 'collab-box' },
       el('div', { class: 'brow' }, el('b', {}, 'Collab'), el('span', { class: 'who collab-state' }, ` ${state}`)),
-      ...links, add,
+      ...links, linksSent, add,
       el('h4', {}, fb.length ? `Sent back (${fb.length})` : 'Nothing sent back yet'),
       ...(people.length
         ? groups.map(([name, xs]) => el('div', { class: 'collab-group', 'data-person': name },
@@ -362,6 +388,7 @@
   // never blocks: its agent has Finbar's reply (the ledger says so too once it reads the send).
   function halveItems() {
     index.items.forEach((x) => {
+      if (!('ledgerSending' in x)) x.ledgerSending = !!x.sending;   // the ledger's answer, before it is overwritten
       x.later = laterIn(x);
       x.sending = sendingIn(x);
       if (x.sending) { x.blocking_now = false; x.soon_blocking = false; }
@@ -386,15 +413,15 @@
   // index's `responded` (a new version, a detail answered, a reopen). put() adds a sent file to the tree at once, so a
   // send moves the item straight away. An answered item is in Sending only while a request it was sent waits.
   const SENT_NAME = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/;
-  function sentAt(dir) {
-    const m = filesIn(dir).map((n) => n.match(SENT_NAME)).filter(Boolean).pop();
+  function sentAt(dir, counts = () => true) {
+    const m = filesIn(dir).filter(counts).map((n) => n.match(SENT_NAME)).filter(Boolean).pop();
     return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0;
   }
   function sendingIn(x) {
     const open = isOpen(x);
-    if (!x.responded || (!open && x.section !== 'answered')) return false;
-    const sent = Math.max(sentAt(`requests/${x.id}`), open ? sentAt(`answers/${x.id}`) : 0);
-    return sent > Date.parse(x.responded);
+    const sent = Math.max(sentAt(`requests/${x.id}`),
+      open ? sentAt(`answers/${x.id}`, (n) => LoopSending.countsAsSent(x, n)) : 0);
+    return LoopSending.sendingOf(x, { open, sent, generated: Date.parse(index.generated) });
   }
   // A Sending card's line: what Finbar sent last, when, and the session it waits on.
   function sentLine(it) {
