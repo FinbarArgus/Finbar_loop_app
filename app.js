@@ -244,23 +244,34 @@
         el('div', { class: 'who' }, 'Share with named people: each gets their own link, and what they send back is kept under their name. Adding people shares the page.'),
         el('div', { class: 'brow' }, names, go), said);
     }
+    // What was sent back shows under its section (sectionThreads); here only how many sends came from each person:
+    // named people in the order they were added, then the open link's, by the name typed.
     const fb = c.feedback || [];
-    const fbRow = (f) => el('div', { class: 'given collab-fb' },
-      el('div', { class: 'who' }, `${f.name} · ${age(f.at)} ago`),
-      ...f.entries.map((x) => el('div', { class: 'choice' }, x.section ? el('b', {}, `${x.section}: `) : null, x.text)));
-    // With named people: one group per person (in the order they were added), then the open link's.
-    const groups = people.length
-      ? [...people.map((p) => [p.name, fb.filter((f) => f.person === p.name)]),
-        ['Others (open link)', fb.filter((f) => !f.person)]].filter(([, xs]) => xs.length)
-      : [];
+    const counts = new Map(people.map((p) => [p.name, 0]));
+    fb.forEach((f) => { const k = f.person || f.name; counts.set(k, (counts.get(k) || 0) + 1); });
     return el('div', { class: 'collab-box' },
       el('div', { class: 'brow' }, el('b', {}, 'Collab'), el('span', { class: 'who collab-state' }, ` ${state}`)),
       ...links, linksSent, add,
       el('h4', {}, fb.length ? `Sent back (${fb.length})` : 'Nothing sent back yet'),
-      ...(people.length
-        ? groups.map(([name, xs]) => el('div', { class: 'collab-group', 'data-person': name },
-          el('h5', {}, `${name} (${xs.length})`), ...xs.map(fbRow)))
-        : fb.map(fbRow)));
+      fb.length ? el('div', { class: 'who collab-counts' },
+        [...counts].map(([name, n]) => el('span', { class: 'collab-count', 'data-person': name }, `${name} (${n})`)),
+        ' · each shows under its section.') : null);
+  }
+
+  // A content entry's section threads: what each person sent back (collab entries) and what Finbar wrote under each
+  // section, oldest first. Feedback for no section (or a section no longer in the page) and Finbar's general comments
+  // given with Update content (those the shared page shows; the rest were for the agent) form the General thread.
+  // answers: the entry's answer files' contents.
+  function sectionThreads(it, answers, titles) {
+    const msgs = [];
+    for (const a of answers) {
+      (a.sections || []).forEach((x) => msgs.push({ section: x.section, name: 'You', at: a.at, text: x.text, finbar: true }));
+      if (it.collab && a.choice === 'Update content' && (a.text || '').trim()) msgs.push({ section: '', name: 'You', at: a.at, text: a.text, finbar: true });
+    }
+    for (const f of (it.collab && it.collab.feedback) || []) {
+      f.entries.forEach((x) => msgs.push({ section: x.section, name: f.name, at: f.at, text: x.text }));
+    }
+    return window.LoopRender.threads(msgs, titles);
   }
   const draftGet = (key) => (key ? safeGet(DRAFT + key) : '');
   const draftSet = (key, v) => { if (key) safeSet(DRAFT + key, v ? v : null); };
@@ -1261,11 +1272,11 @@
   async function drawAnswers(box, it, qs, picks, notes, st, body) {
     const prev = filesIn(`answers/${it.id}`);
     const shown = [];
-    const bySection = {};
+    const answers = [];
     for (const name of prev) {
       const a = await getJSON(`answers/${it.id}/${name}`).catch(() => null);
       if (!a) continue;
-      (a.sections || []).forEach((x) => { (bySection[x.section] = bySection[x.section] || []).push({ ...x, at: a.at }); });
+      answers.push(a);
       const rows = (a.answers || []).filter((x) => x.choice || x.text).map((x) => el('div', { class: 'choice' },
         qs.length > 1 ? `${x.question + 1}. ` : '', x.choice || '', x.choice && x.text ? ' — ' : '', x.text || ''));
       shown.push(el('div', { class: 'given' }, el('div', { class: 'who' }, `Your answer · ${age(a.at)} ago`),
@@ -1280,8 +1291,13 @@
         }))));
     }
     if (it.collab) shown.unshift(collabBox(it));
-    body.querySelectorAll('.section-given').forEach((g) => g.replaceChildren(...(bySection[g.dataset.section] || []).map((x) =>
-      el('div', { class: 'given' }, el('div', { class: 'who' }, `You wrote · ${age(x.at)} ago`), el('div', { html: inline(x.text) })))));
+    // Each section's thread above its comment box; the General thread above the comment box at the bottom.
+    const givens = [...body.querySelectorAll('.section-given')];
+    const threads = sectionThreads(it, answers, givens.map((g) => g.dataset.section));
+    const ago = (at) => `${age(at)} ago`;
+    givens.forEach((g) => g.replaceChildren(...window.LoopRender.thread(threads[g.dataset.section], ago)));
+    const general = it.collab && threads[''] ? el('div', { class: 'section-given general-thread' },
+      el('h4', {}, 'General'), ...window.LoopRender.thread(threads[''], ago)) : null;
     const sectionRows = () => Object.entries(st.get('sections') || {})
       .map(([section, text]) => ({ section, text: (text || '').trim() })).filter((x) => x.text);
     const done = el('div', { class: 'status' });
@@ -1384,7 +1400,7 @@
     quietCheck();                                  // a choice and a draft both restored from before a redraw
     const compStatus = comp.querySelector('.status');   // the composer's own line, before the warning joins it
     compStatus.before(quietWarn);
-    box.replaceChildren(el('h3', {}, it.kind === 'review' ? 'Your review' : qs.length > 1 ? 'Send your answers' : 'Your answer'), ...shown, comp, sent);
+    box.replaceChildren(el('h3', {}, it.kind === 'review' ? 'Your review' : qs.length > 1 ? 'Send your answers' : 'Your answer'), ...shown, ...(general ? [general] : []), comp, sent);
     return counted;
   }
 

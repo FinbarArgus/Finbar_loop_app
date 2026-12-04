@@ -554,15 +554,18 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .collab-add-box { margin-top: 8px; }
 .collab-add-names { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); }
-.collab-group h5 { margin: 6px 0 2px; }
+.collab-count + .collab-count::before { content: ' · '; }
 .collab-for { margin-bottom: 4px; }
-.collab-fb .choice { font-weight: normal; }
+/* Section threads: people's messages and Finbar's, oldest first, above each comment box */
+.tmsg { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--soft); border-radius: 0 8px 8px 0; }
+.tmsg.finbar { border-left-color: var(--accent); }
+.tmsg .ttext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.general-thread h4 { margin: 8px 0 0; }
 .collab-more { margin-top: 6px; }
 .collab-entry, .collab-name, .section-note { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 8px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: vertical; }
 .collab-send-box { margin-top: 16px; }
 .collab-send { margin-top: 8px; }
-.section-given .given { margin: 8px 0 0; }
 
 /* Pair requests: drag one card onto another; a window asks what to do with the two */
 .cards .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
