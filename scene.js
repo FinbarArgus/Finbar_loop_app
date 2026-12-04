@@ -263,8 +263,59 @@
       + `<circle cx="${f(mx + 1.2)}" cy="${f(my - 0.7)}" r="2.3" fill="${NIGHT.sky}"/></g>`;
   }
 
+  // The header bar's sky, on every tab (app.js): the weekly usage as the sun (the moon at night, as skyOf says), faded
+  // with a "?" when stale, and the 5-hour usage as a cloud, each with its percentage, on the dark bar. usage: as skyOf,
+  // with `stale`; session: {pct}. compact (a phone's narrow bar): the two figures one above the other, in smaller type.
+  // -> an <svg> string, '' with neither figure.
+  const BAR = { h: 28, ink: '#ffffff', bg: '#1d2433' };
+  function barSky(usage, session, compact = false) {
+    const u = usage && usage.pct != null ? usage : null, ses = session && session.pct != null ? session : null;
+    if (!u && !ses) return '';
+    // Each figure: an icon (k: its scale) centred at (cx, cy), then its text; side by side, or in two rows when compact.
+    const k = compact ? 0.55 : 1, font = compact ? 10 : 13, char = compact ? 6.1 : 8, iw = 22 * k;
+    const rows = compact && u && ses ? [7, 21] : [14, 14];
+    const sun = (cx, cy, op) => {
+      const rays = [...Array(8)].map((_, j) => {
+        const a = j * Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+        return `<line x1="${f(cx + c * 5.5 * k)}" y1="${f(cy + s * 5.5 * k)}" x2="${f(cx + c * 8 * k)}" y2="${f(cy + s * 8 * k)}"/>`;
+      }).join('');
+      return `<g class="barsun"${op}><g stroke="${SUN.edge}" stroke-width="${f(1.6 * k)}" stroke-linecap="round">${rays}</g>`
+        + `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(4.5 * k)}" fill="${SUN.core}" stroke="${SUN.edge}" stroke-width="${f(k)}"/></g>`;
+    };
+    const moon = (cx, cy, op) => `<g class="barmoon"${op}><circle cx="${f(cx)}" cy="${f(cy)}" r="${f(7 * k)}" fill="${NIGHT.moon}"/>`
+      + `<circle cx="${f(cx + 3.2 * k)}" cy="${f(cy - 2 * k)}" r="${f(6 * k)}" fill="${BAR.bg}"/></g>`;
+    const cloud = (cx, cy) => {
+      const w = 22 * k, h = 13 * k;
+      const puffs = [[-0.28, 0.05, 0.3], [0, -0.18, 0.38], [0.26, 0.02, 0.32], [-0.08, 0.16, 0.3], [0.12, 0.17, 0.28]]
+        .map(([dx, dy, r]) => `<circle cx="${f(cx + dx * w)}" cy="${f(cy + dy * h)}" r="${f(r * h)}"/>`).join('');
+      return `<g class="barcloud"><g fill="${CLOUD.edge}" transform="translate(0 ${f(k)})">${puffs}</g><g fill="${CLOUD.fill}">${puffs}</g></g>`;
+    };
+    const figs = [], names = [];
+    if (u) {
+      const op = u.stale ? ' opacity="0.5"' : '', night = skyOf(u).night, text = `${Math.round(u.pct)}%${u.stale ? '?' : ''}`;
+      figs.push({ icon: night ? moon : sun, text, op });
+      names.push(`weekly usage ${text}${u.stale ? ' (stale)' : ''}${night ? ', night' : ''}`);
+    }
+    if (ses) {
+      figs.push({ icon: cloud, text: `${Math.round(ses.pct)}%`, op: '' });
+      names.push(`5-hour usage ${Math.round(ses.pct)}%`);
+    }
+    let x = 0, w = 0, out = '';
+    figs.forEach((g, i) => {
+      const cy = rows[i], x0 = compact ? 0 : x;
+      out += g.icon(x0 + iw / 2, cy, g.op) + `<text x="${f(x0 + iw + 3 * k)}" y="${f(cy + 0.35 * font)}" font-size="${font}"`
+        + ` font-weight="700" fill="${BAR.ink}" ${MONO}${g.op}>${g.text}</text>`;
+      const end = x0 + iw + 3 * k + char * g.text.length;
+      w = Math.max(w, end);
+      x = end + 6;
+    });
+    w = Math.ceil(w);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${BAR.h}" viewBox="0 0 ${w} ${BAR.h}" role="img"`
+      + ` aria-label="${names.join(', ')}">${out}</svg>`;
+  }
+
   // The moon: in the default view's top right, HOME_SKY - 5 above the surface.
   const moonAt = (L) => ({ x: L.width - 7, y: L.surface - HOME_SKY + 5 });
 
-  return { scene, birds, BIRD_ROOM, BIRD_EDGE, skyOf, sunArc, sunAt, cloudAt, daySky, CLOUD, OVERCAST, SUN_PCT, SUN, NIGHT, SCALE, HOME_SKY, HOME_MAX, GAP, SMALL, BIRD_NEAR, BIRD_PER_DAY, BIRD_DAYS, BIRD_SMALL, BIRD_GROW };
+  return { scene, barSky, birds, BIRD_ROOM, BIRD_EDGE, skyOf, sunArc, sunAt, cloudAt, daySky, CLOUD, OVERCAST, SUN_PCT, SUN, NIGHT, SCALE, HOME_SKY, HOME_MAX, GAP, SMALL, BIRD_NEAR, BIRD_PER_DAY, BIRD_DAYS, BIRD_SMALL, BIRD_GROW };
 }));

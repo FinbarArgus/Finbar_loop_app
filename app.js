@@ -2428,6 +2428,8 @@
   // The sky's usage figure (state/usage.json with `stale` added, see scene.js skyOf) and LOOP's pile, the tasks queued
   // for the agents (status.json usage.food: {total, per_session}), set by showTree.
   let skyUsage = null, food = null;
+  const skyFigure = (u) => (u && u.pct != null ? { ...u, stale: Date.now() / 1000 - u.at > 2 * 3600 } : null);
+  const sessionOf = (st) => ((st && st.usage && st.usage.limits) || []).find((l) => /session|5.?h/i.test(l.name || '')) || null;
   // Escape closes the Tree tab's pinned info line (treeEscape, set by showTree).
   let treeEscape = null;
   document.addEventListener('keydown', (ev) => {
@@ -2723,7 +2725,7 @@
     const names = safeGet('loop.tree.names') === '1';
     // The sky is the weekly usage (the usage guard's figure, published by `loop status`; faded when over 2 h old): the sun
     // by day, night while held or past 95%, a lamp when the guard is overridden or an Urgent message woke a session.
-    skyUsage = gu && gu.pct != null ? { ...gu, stale: Date.now() / 1000 - gu.at > 2 * 3600 } : null;
+    skyUsage = skyFigure(gu);
     const sky = SC.skyOf(skyUsage), night = sky.night;
     if (tree.paths.has('state/tasks.json')) {
       allTasks = await getJSON('state/tasks.json').catch(() => []);
@@ -2732,7 +2734,7 @@
     // LOOP's food pile is the tasks queued for the agents (the ledger's task list, published by `loop status`).
     food = (st && st.usage && st.usage.food) || null;
     // The 5-hour usage (status.json usage.limits "Session") is a cloud over the sun; the sky turns overcast as it fills.
-    const session = ((st && st.usage && st.usage.limits) || []).find((l) => /session|5.?h/i.test(l.name || '')) || null;
+    const session = sessionOf(st);
     const sc = SC.scene(state, agents, { messages: msgs, branchNames: names, t: performance.now() / 1000, usage: skyUsage, food, session,
       maintainer: (st && st.usage && st.usage.maintainer) || null });
     const L = sc.L;
@@ -2895,7 +2897,36 @@
       box.textContent = `Weekly usage at ${Math.round(u.pct)}%: messages, answers and papers are saved and reach the agents `
         + `after the reset${u.resets ? ` (${String(u.resets).replace(/\s*\(.*\)$/, '')})` : ''}.`;
     }
+    // The header's sun (moon at night) and cloud, on every tab; a tap opens the same usage panel as the Tree's sky.
+    const st = tree.paths.has('state/status.json') ? await getJSON('state/status.json').catch(() => null) : null;
+    if (st) lastStatus = st;
+    skyUsage = skyFigure(u);
+    const svg = SC.barSky(skyUsage, sessionOf(lastStatus), NARROW.matches);
+    const btn = $('#barsky');
+    btn.hidden = !svg;
+    btn.innerHTML = svg;
+    if (!$('#skypop').hidden) $('#skypop').replaceChildren(skyInfo());
   }
+  function toggleSkyPop(open) {
+    const pop = $('#skypop'), btn = $('#barsky');
+    open = open ?? pop.hidden;
+    if (open) {
+      pop.replaceChildren(skyInfo());
+      pop.style.top = `${$('header.bar').getBoundingClientRect().bottom}px`;
+    }
+    pop.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+  }
+  // A phone's bar (style.css max-width 480px) gets the compact sky: its two figures one above the other.
+  const NARROW = window.matchMedia('(max-width: 480px)');
+  NARROW.addEventListener('change', () => {
+    const svg = SC.barSky(skyUsage, sessionOf(lastStatus), NARROW.matches);
+    if (svg) $('#barsky').innerHTML = svg;
+  });
+  $('#barsky').addEventListener('click', (e) => { e.stopPropagation(); toggleSkyPop(); });
+  document.addEventListener('click', (e) => { if (!$('#skypop').hidden && !e.target.closest('#skypop')) toggleSkyPop(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#skypop').hidden) toggleSkyPop(false); });
+  window.addEventListener('hashchange', () => toggleSkyPop(false));
 
   // ------------------------------------------------------------ message bar (msgbar.js)
   // Under the header on every screen but Settings. To LOOP by default, or a running session; the screen's context goes

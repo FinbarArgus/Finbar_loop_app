@@ -2476,11 +2476,47 @@ def run(loop_bin, graph, shots):
                 page.locator('.gview .hits [data-k="sky"]').dispatch_event('click')     # pinned
                 page.keyboard.press('Escape')
                 check(page, page.locator('.ginfo .skyinfo').count() == 0, 'Sky: Escape closes the usage panel', failures)
+                # T-0545: the header bar's sun and cloud, on every tab; a tap opens the same usage panel.
+                bar = lambda: page.evaluate("""() => { const b = document.querySelector('#barsky');
+                  return { shown: !!b && !b.hidden && b.getBoundingClientRect().width > 0, sun: !!b.querySelector('.barsun'),
+                    moon: !!b.querySelector('.barmoon'), cloud: !!b.querySelector('.barcloud'),
+                    text: [...b.querySelectorAll('text')].map((t) => t.textContent),
+                    inBar: !!b.closest('header.bar'), right: b.getBoundingClientRect().right <= innerWidth }; }""")
+                hb = bar()
+                check(page, hb == {'shown': True, 'sun': True, 'moon': False, 'cloud': True, 'text': ['26%', '43%'], 'inBar': True, 'right': True},
+                      f'Header sky: the sun with the weekly usage and the cloud with the 5-hour usage in the top bar {hb}', failures)
+                if shots:
+                    page.locator('header.bar').screenshot(path=f'{shots}/{label}-header-sky.png')
+                page.locator('#barsky').click()
+                page.wait_for_selector('#skypop:not([hidden]) .skyinfo')
+                pop = page.locator('#skypop').inner_text()
+                check(page, 'Weekly usage 26%' in pop and '43%' in pop, f'Header sky: a tap opens the usage panel {pop!r}', failures)
+                if shots:
+                    page.screenshot(path=f'{shots}/{label}-header-sky-open.png')
+                page.keyboard.press('Escape')
+                check(page, page.locator('#skypop').is_hidden(), 'Header sky: Escape closes the panel', failures)
+                for tab in ('#/list', '#/tasks', '#/status'):
+                    page.evaluate(f"location.hash = '{tab}'")
+                    page.wait_for_function("() => { const b = document.querySelector('#barsky'); return b && !b.hidden && b.querySelector('text'); }")
+                    hb = bar()
+                    check(page, hb['shown'] and hb['sun'] and hb['text'] == ['26%', '43%'] and hb['right'],
+                          f'Header sky: shown on {tab} {hb}', failures)
+                page.locator('#barsky').click()
+                page.wait_for_selector('#skypop:not([hidden])')
+                page.locator('main').click(position={'x': 5, 'y': 5})
+                check(page, page.locator('#skypop').is_hidden(), 'Header sky: a tap elsewhere closes the panel', failures)
+                page.evaluate("location.hash = '#/tree'")
+                page.wait_for_selector('.gview .farm .hits [data-k="hill"]')
                 # Over 95% with the guard overridden (`usage-guard off`: not held): night with a lamp, nobody asleep.
                 sky_at(pct=97, held=False, override=True)
                 lit = page.evaluate("""() => ({ night: !!document.querySelector('.gview svg.scene.night'), lamp: !!document.querySelector('.gview svg .lamp'),
                   moon: !!document.querySelector('.gview svg .moon'), sun: !!document.querySelector('.gview svg .sun'), zz: document.querySelectorAll('.gview .zz').length })""")
                 check(page, lit == {'night': True, 'lamp': True, 'moon': True, 'sun': False, 'zz': 0}, f'Sky: overridden past 95%, night with a lamp {lit}', failures)
+                page.wait_for_function("() => document.querySelector('#barsky .barmoon')")
+                hb = bar()
+                check(page, hb['moon'] and not hb['sun'] and hb['text'][0] == '97%', f'Header sky: the moon at night {hb}', failures)
+                if shots:
+                    page.locator('header.bar').screenshot(path=f'{shots}/{label}-header-moon.png')
                 page.locator('.gview .hits [data-k="sky"]').first.dispatch_event('click')
                 info = page.locator('.ginfo').inner_text()
                 check(page, 'Weekly usage 97%' in info and 'Guard overridden' in info and 'lamp lit' in info, f'Sky: the moon\'s panel says the guard is overridden {info!r}', failures)

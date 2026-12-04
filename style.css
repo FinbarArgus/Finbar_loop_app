@@ -29,6 +29,12 @@ code { background: var(--code); padding: 0 .25em; border-radius: 4px; font-size:
   padding-top: max(10px, env(safe-area-inset-top)); background: #1d2433; color: #fff; }
 .bar .brand { color: #fff; font-weight: 700; text-decoration: none; font-size: 18px; }
 .bar .ghost { color: #fff; border-color: #3a4560; text-decoration: none; }
+/* The header's sky: the weekly usage's sun (moon at night) and the 5-hour cloud; a tap opens the usage panel */
+.barsky { background: none; border: 0; padding: 0 2px; display: inline-flex; align-items: center; cursor: pointer; flex: none; }
+.barsky svg { display: block; }
+.skypop { position: fixed; z-index: 30; right: 8px; width: min(360px, calc(100vw - 16px)); box-sizing: border-box;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 main { max-width: 860px; margin: 0 auto; padding: 12px 16px 80px; }
 
 button, .ghost { font: inherit; cursor: pointer; border-radius: 8px; }
@@ -439,9 +445,9 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 }
 @media (max-width: 480px) {
   .bar { gap: 6px; padding-left: 10px; padding-right: 10px; }
-  .bar .ghost { padding: 6px 9px; }
+  .bar .ghost { padding: 6px 7px; }
   .bar .brand { display: none; }           /* Work opens the same board */
-  .meta { margin-left: 0; }
+  .meta { margin-left: 0; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; }   /* scrolls, never the page */
   .meta a { padding: 4px 6px; font-size: 13px; }
   .tabs .wide { display: none; }
   .tabs .narrow { display: inline; }
