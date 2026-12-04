@@ -413,6 +413,23 @@
       for (const b of blocks || []) container.append(LoopRender.block(b, ctx));
     },
   };
+  // Section threads on a collab entry, in the app and on its shared page. msgs: {section, name, at, text, finbar}.
+  // threads() groups them by section title, oldest first; a message for no section, or for a title not in
+  // `titles` (the page's sections now), goes in the General thread (key '').
+  LoopRender.threads = function (msgs, titles) {
+    const have = new Set(titles);
+    const out = {};
+    [...msgs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).forEach((m) => {
+      const k = have.has(m.section) ? m.section : '';
+      (out[k] = out[k] || []).push(m);
+    });
+    return out;
+  };
+  // One thread's messages, each under its writer's name and time (when(iso) writes the time).
+  LoopRender.thread = function (msgs, when) {
+    return (msgs || []).map((m) => el('div', { class: `tmsg${m.finbar ? ' finbar' : ''}` },
+      el('div', { class: 'who' }, `${m.name} · ${when(m.at)}`), el('div', { class: 'ttext', html: inline(m.text) })));
+  };
   // Inline maths wider than its text gets a sideways scroll instead of running off the screen. Run after a
   // render and whenever a section opens (closed sections have no width to measure).
   LoopRender.fitWide = function (root) {

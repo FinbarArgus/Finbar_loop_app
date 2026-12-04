@@ -359,12 +359,40 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
           f'Shared page: Send back posts the entries to the relay {sent}', failures)
     loop(loop_bin, repo, 'collab-sync', **env)
     page.reload()
-    page.wait_for_selector('.collab-fb')
+    page.wait_for_selector('.section-given .tmsg', state='attached')
+    # T-0544: what was sent back shows under its section, as a thread with Finbar's replies; the Collab box counts.
+    thread = lambda sel: page.locator(sel).evaluate_all(
+        '(ms) => ms.map((m) => [m.querySelector(".who").textContent.split(" · ")[0], m.querySelector(".ttext").textContent])')
+    part = lambda t: thread(f'.section-given[data-section="{t}"] .tmsg')
     fb = page.locator('.collab-box').inner_text()
-    check(page, 'Sent back (1)' in fb and 'Sam' in fb and 'Typo in the caption.' in fb,
-          'Collab entry: what recipients sent back is shown on it', failures)
+    check(page, 'Sent back (1)' in fb and 'Sam (1)' in fb and 'Typo' not in fb and part('Part 1') == [['Sam', 'Typo in the caption.']],
+          f'Collab entry: what recipients sent back shows under its section, the Collab box counts it {part("Part 1")}', failures)
+    page.locator('details.section', has_text='Part 1').evaluate('(d) => { d.open = true; }')
+    page.locator('textarea.section-note[data-section="Part 1"]').fill('Fixed, thanks.')
+    page.locator('.answer .composer textarea').fill('Thanks Sam')
+    page.locator('.choice-btn[data-choice="Update content"]').click()
+    page.locator('.answer button.primary').click()
+    page.wait_for_selector('.section-given[data-section="Part 1"] .tmsg.finbar', state='attached')
+    check(page, part('Part 1') == [['Sam', 'Typo in the caption.'], ['You', 'Fixed, thanks.']]
+          and thread('.general-thread .tmsg') == [['You', 'Thanks Sam']]
+          and page.locator('.general-thread + .composer').count() == 1,
+          f'Collab entry: a reply under a section joins its thread, oldest first; the general comment forms the General thread by the comment box {part("Part 1")}', failures)
     if shots:
         page.screenshot(path=f'{shots}/{label}-collab-entry.png', full_page=True)
+    loop(loop_bin, repo, 'pull')
+    loop(loop_bin, repo, 'collab-sync', **env)
+    v.reload()
+    v.wait_for_selector('.collab-general .tmsg')
+    vthread = lambda sel: v.locator(sel).evaluate_all(
+        '(ms) => ms.map((m) => [m.querySelector(".who").textContent.split(" · ")[0], m.querySelector(".ttext").textContent])')
+    p1 = vthread('details.section .collab-thread[data-section="Part 1"] .tmsg')
+    check(v, p1 == [['Sam', 'Typo in the caption.'], ['Finbar', 'Fixed, thanks.']]
+          and vthread('.collab-general .tmsg') == [['Finbar', 'Thanks Sam']]
+          and v.locator('details.section .collab-thread[data-section="Part 1"] + textarea.collab-entry').count() == 1,
+          f'Shared page: each section shows its thread above the reply box, Finbar\'s replies by name {p1}', failures)
+    if shots:
+        v.locator('details.section', has_text='Part 1').evaluate('(d) => { d.open = true; }')
+        v.screenshot(path=f'{shots}/{label}-collab-page-threads.png', full_page=True)
 
     v.goto(viewer.rsplit('.', 1)[0] + '.' + 'A' * 43)
     v.reload()                                         # only the #fragment changed
@@ -373,6 +401,7 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
 
     # T-0461: named people. Add Jarrah and Hugh in the app: each gets their own link; Jarrah's page greets him, sends his
     # link's token, and what he sends is kept under his name, apart from the open link's.
+    version = item()['collab']['version']
     page.locator('.collab-add-names').fill('Jarrah, Hugh')
     page.locator('.collab-add').click()
     page.wait_for_selector('.given >> text=Add people: Jarrah, Hugh')
@@ -386,7 +415,7 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
     page.reload()
     page.wait_for_selector('.collab-person')
     rows = page.locator('.collab-person').evaluate_all('(rs) => rs.map((r) => [r.querySelector("b").textContent, r.querySelector("code").textContent])')
-    check(page, 'published for Jarrah, Hugh' in out and item()['collab']['version'] == 1
+    check(page, 'published for Jarrah, Hugh' in out and item()['collab']['version'] == version
           and rows == [['Jarrah', links['Jarrah']], ['Hugh', links['Hugh']]]
           and page.locator('.collab-link code').inner_text() == link,
           f'Collab entry: a link per person, the open link kept, same version {rows} {out!r}', failures)
@@ -397,19 +426,21 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
           'Shared page: a person\'s link greets them by name and asks for no name', failures)
     v.locator('details.section', has_text='Part 2').locator('summary').click()
     v.locator('textarea[data-section="Part 2"]').fill('Default values per BC?')
+    v.locator('textarea[data-section=""]').fill('Looks good overall.')
     if shots:
         v.screenshot(path=f'{shots}/{label}-collab-person-page.png', full_page=True)
     v.locator('.collab-send').click()
     v.wait_for_selector('.collab-send-box .status >> text=Sent back')
     check(v, sent[-1] == {'page': c['page'], 'name': 'Jarrah', 'who': people[0]['token'],
-                          'entries': [{'section': 'Part 2', 'text': 'Default values per BC?'}]},
+                          'entries': [{'section': 'Part 2', 'text': 'Default values per BC?'}, {'section': '', 'text': 'Looks good overall.'}]},
           f'Shared page: a person\'s Send back carries their token {sent[-1]}', failures)
     loop(loop_bin, repo, 'collab-sync', **env)
     page.reload()
-    page.wait_for_selector('.collab-group')
-    groups = page.locator('.collab-group').evaluate_all('(gs) => gs.map((g) => [g.dataset.person, g.innerText])')
-    check(page, [g[0] for g in groups] == ['Jarrah', 'Others (open link)'] and 'Default values per BC?' in groups[0][1]
-          and 'Sam' in groups[1][1], f'Collab entry: what each person sent is kept apart, under their name {groups}', failures)
+    page.wait_for_selector('.section-given[data-section="Part 2"] .tmsg', state='attached')
+    counts = page.locator('.collab-count').all_inner_texts()
+    check(page, counts == ['Jarrah (1)', 'Hugh (0)', 'Sam (1)'] and part('Part 2') == [['Jarrah', 'Default values per BC?']]
+          and thread('.general-thread .tmsg') == [['You', 'Thanks Sam'], ['Jarrah', 'Looks good overall.']],
+          f'Collab entry: each person\'s sends counted; their messages in the section threads and General, in time order {counts}', failures)
     if shots:
         page.screenshot(path=f'{shots}/{label}-collab-people.png', full_page=True)
 
@@ -730,14 +761,14 @@ def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failu
     got = ans[-1].get('sections') if ans else None
     check(page, got == [{'section': 'Parsers', 'text': 'Show a file before and after.'}, {'section': 'Exports', 'text': 'Fine.'}],
           f'Sections: sent as the answer\'s sections {got}', failures)
-    given = page.locator('details.section .section-given').evaluate_all('(gs) => gs.map((g) => g.innerText)')
+    given = page.locator('details.section .section-given').evaluate_all('(gs) => gs.map((g) => g.textContent)')
     check(page, len(given) == 2 and 'Show a file before and after.' in given[0] and 'Fine.' in given[1]
           and all(v == '' for v in boxes.evaluate_all('(ts) => ts.map((t) => t.value)')),
           f'Sections: each sent comment shows under its section and the boxes are empty again {given}', failures)
     boxes.nth(1).fill('One more on exports.')        # section text alone is enough to send
     page.locator('section.answer button.primary').click()
-    page.wait_for_selector('details.section .section-given .given >> text=One more on exports.')
-    check(page, page.locator('details.section .section-given .given').count() == 3,
+    page.wait_for_selector('details.section .section-given .tmsg >> text=One more on exports.')
+    check(page, page.locator('details.section .section-given .tmsg').count() == 3,
           'Sections: a second send adds to what shows under the section', failures)
     if shots:
         page.screenshot(path=f'{shots}/{label}-section-comments-sent.png', full_page=True)

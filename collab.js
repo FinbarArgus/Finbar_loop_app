@@ -1,9 +1,11 @@
 // The shared page of a collab entry (collab.html#<page>.<key>, or #<page>.<key>.<token>: a named person's own link).
 // `loop collab-sync` publishes the entry as collab/<page>/page.bin: a 12-byte nonce, then the AES-GCM ciphertext of
-// {title, blocks, macros, files, closed, relay, people}. The key is only in the link's #fragment, which the browser
+// {title, blocks, macros, files, closed, relay, people, threads}. The key is only in the link's #fragment, which the browser
 // never sends to a server. Recipients write an entry under each section and Send back; the relay saves it for the
 // loop. `people` maps a token's hash to its person's name: their page greets them and sends their token (`who`), so
-// what they send is kept under their name. A closed page is read-only.
+// what they send is kept under their name. `threads` (section title -> messages {name, at, text, finbar}) is what
+// people sent back and Finbar's replies when it was published: each section shows its thread above its box, and
+// '' (or a section no longer in the page) the General one above "Anything else". A closed page is read-only.
 (function () {
   'use strict';
   const R = window.LoopRender;
@@ -70,17 +72,24 @@
       boxes.push(t);
       return t;
     };
-    if (!b.closed) {
-      body.querySelectorAll(':scope > details.section').forEach((d) => {
-        const title = d.querySelector('summary .stitle').textContent.trim();
-        d.querySelector('.sbody').append(entryBox(title, `Your comments on "${title}" (optional)`));
-      });
-    }
+    const secs = [...body.querySelectorAll(':scope > details.section')]
+      .map((d) => [d, d.querySelector('summary .stitle').textContent.trim()]);
+    const msgs = Object.entries(b.threads || {}).flatMap(([section, xs]) => xs.map((m) => ({ ...m, section })));
+    const threads = R.threads(msgs, secs.map(([, title]) => title));
+    const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    const threadBox = (section) => (threads[section] ? el('div', { class: 'collab-thread', 'data-section': section },
+      ...R.thread(threads[section], when)) : null);
+    secs.forEach(([d, title]) => {
+      d.querySelector('.sbody').append(...[threadBox(title),
+        b.closed ? null : entryBox(title, `Your comments on "${title}" (optional)`)].filter(Boolean));
+    });
+    const general = threads[''] ? el('section', { class: 'collab-general' }, el('h3', {}, 'General'), threadBox('')) : null;
     const head = [el('h2', { html: R.inline(b.title) }),
       el('div', { class: 'who' }, `Version ${b.version || 1}${b.at ? `, ${new Date(b.at).toLocaleDateString()}` : ''}`),
       person ? el('div', { class: 'who collab-for' }, `For ${person}: what you send back is kept under your name.`) : null];
     if (b.closed) {
-      main.replaceChildren(...head, el('div', { class: 'callout' }, 'This page is closed, thanks: it takes no new entries.'), body);
+      main.replaceChildren(...head, el('div', { class: 'callout' }, 'This page is closed, thanks: it takes no new entries.'),
+        body, ...(general ? [general] : []));
       R.fitWide(main);
       return;
     }
@@ -108,7 +117,7 @@
         send.disabled = false;
       }
     } }, 'Send back');
-    main.replaceChildren(...head, body,
+    main.replaceChildren(...head, body, ...(general ? [general] : []),
       el('section', { class: 'collab-send-box' }, el('h3', {}, 'Send back'),
         entryBox('', 'Anything else (optional)'), name, send, status));
     R.fitWide(main);
