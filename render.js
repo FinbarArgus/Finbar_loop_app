@@ -333,9 +333,13 @@
       })));
   }
 
-  // A folding section: its title, an optional one-line summary, then its blocks.
+  // Does any block, or any block nested in it, show a figure?
+  const hasFigure = (bs) => (bs || []).some((x) => x && (['figure', 'image'].includes(x.type) || hasFigure(x.blocks)));
+
+  // A folding section: its title, an optional one-line summary, then its blocks. Open when b.open, or when it holds a
+  // figure, so a screenshot is never hidden.
   function section(b, ctx) {
-    const box = el('details', { class: 'section', id: b.id || null, open: b.open ? true : null },
+    const box = el('details', { class: 'section', id: b.id || null, open: b.open || hasFigure(b.blocks) ? true : null },
       el('summary', {}, el('span', { class: 'stitle', html: inline(b.title || '') }),
         b.summary ? el('span', { class: 'ssum', html: inline(b.summary) }) : null));
     const body = el('div', { class: 'sbody' });

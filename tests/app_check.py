@@ -346,7 +346,8 @@ def check_collab(page, ctx, base, loop_bin, repo, tmp, label, shots, failures):
     v.locator('.collab-send').click()
     check(v, 'Nothing to send' in v.locator('.collab-send-box .status').inner_text() and not sent,
           'Shared page: an empty Send back sends nothing', failures)
-    v.locator('details.section', has_text='Part 1').locator('summary').click()
+    check(v, v.locator('details.section', has_text='Part 1').evaluate('(d) => d.open'),
+          'Shared page: a section holding a figure is drawn open', failures)
     v.locator('textarea[data-section="Part 1"]').fill('Typo in the caption.')
     v.locator('.collab-name').fill('Sam')
     check(v, v.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Shared page: no sideways scroll', failures)
@@ -730,7 +731,9 @@ def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failu
     spec = {'title': 'Drift review', 'page': 'content', 'blocks': [
         {'type': 'callout', 'tone': 'note', 'md': 'Two parts.'},
         {'type': 'section', 'title': 'Parsers', 'open': True, 'blocks': [{'type': 'text', 'md': 'Parsers drift.'}]},
-        {'type': 'section', 'title': 'Exports', 'blocks': [{'type': 'text', 'md': 'Exports drift.'}]}]}
+        {'type': 'section', 'title': 'Exports', 'blocks': [{'type': 'text', 'md': 'Exports drift.'}]},
+        {'type': 'section', 'title': 'Shots', 'blocks': [{'type': 'section', 'title': 'Before and after',
+                                                           'blocks': [{'type': 'figure', 'src': 'fig.png'}]}]}]}
     (tmp / 'sections' / 'c.json').write_text(json.dumps(spec))
     cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-a', '--importance', 'med',
                '--spec', str(tmp / 'sections' / 'c.json')).strip()
@@ -744,8 +747,11 @@ def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failu
     page.evaluate('window.LoopApp.route()')
     page.wait_for_selector(f'.item-head .id >> text={cid}')
     boxes = page.locator('details.section > .sbody > textarea.section-note')
-    check(page, boxes.evaluate_all('(ts) => ts.map((t) => t.dataset.section)') == ['Parsers', 'Exports'],
+    check(page, boxes.evaluate_all('(ts) => ts.map((t) => t.dataset.section)') == ['Parsers', 'Exports', 'Shots'],
           'Sections: a comment box under each section', failures)
+    opened = page.locator('details.section').evaluate_all('(ds) => ds.map((d) => d.open)')
+    check(page, opened == [True, False, True, True],
+          f'Sections: open when the spec says so or when a figure is inside (also nested), else closed {opened}', failures)
     boxes.nth(0).fill('Show a file before and after.')
     page.reload()
     page.wait_for_selector('textarea.section-note')
@@ -762,7 +768,7 @@ def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failu
     check(page, got == [{'section': 'Parsers', 'text': 'Show a file before and after.'}, {'section': 'Exports', 'text': 'Fine.'}],
           f'Sections: sent as the answer\'s sections {got}', failures)
     given = page.locator('details.section .section-given').evaluate_all('(gs) => gs.map((g) => g.textContent)')
-    check(page, len(given) == 2 and 'Show a file before and after.' in given[0] and 'Fine.' in given[1]
+    check(page, len(given) == 3 and 'Show a file before and after.' in given[0] and 'Fine.' in given[1] and not given[2]
           and all(v == '' for v in boxes.evaluate_all('(ts) => ts.map((t) => t.value)')),
           f'Sections: each sent comment shows under its section and the boxes are empty again {given}', failures)
     boxes.nth(1).fill('One more on exports.')        # section text alone is enough to send
