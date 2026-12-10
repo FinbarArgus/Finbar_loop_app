@@ -2193,6 +2193,27 @@
         } }, 'Add')), st));
   }
 
+  // "+ Add a student": appends a name to state/people.json (the Students tab's list) and selects it.
+  function studentForm(redraw) {
+    const name = el('input', { type: 'text', placeholder: 'Name' });
+    const st = el('div', { class: 'status' });
+    return el('details', { class: 'addlink addstudent' }, el('summary', {}, '+ Add a student'),
+      el('div', { class: 'newentry' }, el('div', { class: 'row' }, name, el('span', { class: 'grow' }),
+        el('button', { class: 'primary', onclick: async () => {
+          const n = name.value.trim().replace(/\s+/g, ' ');
+          if (!n) { st.textContent = 'Type a name.'; return; }
+          const doc = await getJSON('state/people.json', { fresh: true }).catch(() => ({}));
+          const students = doc.students || [];
+          if (students.some((s) => s.toLowerCase() === n.toLowerCase())) { st.textContent = `${n} is already listed.`; return; }
+          const text = JSON.stringify({ ...doc, students: [...students, n] }, null, 1) + '\n';
+          if (!await put('state/people.json', new TextEncoder().encode(text), `people: add student ${n}`)) {
+            st.textContent = 'Not saved: reload and try again.'; return;
+          }
+          safeSet('loop.mine.student', n);
+          redraw();
+        } }, 'Add')), st));
+  }
+
   // The short form shown after a drop: title, Zotero collection (Read), deadline. A paper has no title box: the
   // loop titles it from its record (DOI/CrossRef, arXiv or its summary); its file's name stands in until then.
   function newEntryForm(kind, files, preset, redraw) {
@@ -2249,7 +2270,8 @@
       const who = safeGet('loop.mine.student') || 'all';
       body.append(el('div', { class: 'switch wrap' }, ['all', ...mine.people].map((p) => el('button', {
         class: p === who ? 'on' : '', onclick: () => { safeSet('loop.mine.student', p); redraw(); } },
-      p === 'all' ? `All (${open.length})` : `${p} (${open.filter((e) => e.student === p).length})`))));
+      p === 'all' ? `All (${open.length})` : `${p} (${open.filter((e) => e.student === p).length})`))),
+      studentForm(redraw));
       (who === 'all' ? mine.people : [who]).forEach((p) => {
         const mineP = byPrio(open.filter((e) => e.student === p));
         const card = el('section', { class: 'mgroup' }, el('h3', {}, p, el('span', { class: 'n' }, ` ${mineP.length}`)));

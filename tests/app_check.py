@@ -1754,6 +1754,17 @@ def run(loop_bin, graph, shots):
                 page.locator('.mrow', has_text='fig').locator('input[type=checkbox]').check()
                 page.wait_for_selector('details.history >> text=Done (1)')
                 check(page, json.loads((repo / 'personal' / st[0]['id'] / 'entry.json').read_text())['done'], 'ticked done', failures)
+                page.locator('details.addstudent summary').click()
+                page.locator('details.addstudent input[type=text]').fill('ben')
+                page.locator('details.addstudent button.primary').click()
+                page.wait_for_selector('details.addstudent .status >> text=already listed')
+                if shots:
+                    page.screenshot(path=f'{shots}/{label}-add-student.png', full_page=True)
+                page.locator('details.addstudent input[type=text]').fill('  Dee ')
+                page.locator('details.addstudent button.primary').click()
+                page.wait_for_selector('.switch button.on >> text=Dee')
+                ppl = json.loads((repo / 'state/people.json').read_text())['students']
+                check(page, ppl == ['Ana', 'Ben', 'Cal', 'Dee'], f'Students: Dee added and selected ({ppl})', failures)
                 check(page, narrow(), 'Manual: no sideways scroll', failures)
                 if shots:
                     page.goto(base + '#/manual/read')
