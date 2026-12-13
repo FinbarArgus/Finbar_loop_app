@@ -1315,6 +1315,8 @@ def run(loop_bin, graph, shots):
                 ans = sorted((repo / 'answers/Q-0001').glob('*.json'))
                 a = json.loads(ans[-1].read_text()) if ans else {}
                 check(page, a.get('choice') == 'Large step' and 'error term' in a.get('text', ''), 'answer written', failures)
+                check(page, page.locator('.given .choice', has_text='Large step').count() == 1,
+                      'answer: the choice is shown once', failures)
                 check(page, narrow(), 'question: no sideways scroll', failures)
                 if shots:
                     page.screenshot(path=f'{shots}/{label}-question.png', full_page=True)
