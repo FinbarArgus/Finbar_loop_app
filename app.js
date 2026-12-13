@@ -1282,7 +1282,9 @@
       shown.push(el('div', { class: 'given' }, el('div', { class: 'who' }, `Your answer · ${age(a.at)} ago`),
         ...rows, ...(a.sections || []).map((x) => el('div', { class: 'choice' }, el('b', {}, `${x.section}: `), x.text)),
         ...(a.prs || []).map((r) => el('div', { class: 'choice' }, `${r.repo} #${r.pr}: ${r.verdict}`, r.text ? ` — ${r.text}` : '')),
-        a.choice ? el('div', { class: 'choice' }, a.choice, a.people ? `: ${a.people.join(', ')}` : '') : null,
+        // A one-question answer keeps its pick in a.choice too (for loop): show it once.
+        a.choice && !(a.answers || []).some((x) => x.choice === a.choice)
+          ? el('div', { class: 'choice' }, a.choice, a.people ? `: ${a.people.join(', ')}` : '') : null,
         a.text ? el('div', { html: inline(a.text) }) : null,
         el('div', { class: 'thumbs' }, (a.images || []).map((n) => {
           const img = el('img', { alt: '' });
