@@ -95,10 +95,15 @@
     H.setPriorities({ ...priorities, ...Object.fromEntries([...prioSent].map(([n, x]) => [n, { priority: x.priority }])) });
   }
   // Views draw from a tree loaded in the last 5 min; route() then reloads it in the background and redraws if
-  // the repo changed. Polls call loadTree() themselves.
+  // the repo changed. A tree marked stale (after a write) is drawn from too, and reloaded behind at once, so a redraw
+  // that is not a route (a saved Manual entry) still picks up what the ledger wrote. Polls call loadTree() themselves.
   let treeWasCached = false;
   async function useTree() {
-    if (tree.at && !tree.stale && Date.now() - tree.at < 300_000) { treeWasCached = true; return tree; }
+    if (tree.at && Date.now() - tree.at < 300_000) {
+      treeWasCached = true;
+      if (tree.stale) revalidate(location.hash);
+      return tree;
+    }
     return loadTree();
   }
   // The .json file names directly in a folder, sorted. The tree's paths are grouped by folder once per tree
@@ -139,8 +144,9 @@
       return true;
     }).catch(() => false);
     tree.paths.add(path);
-    dropTreeDirs();                      // the tree has the write: the next view draws from it, and route()'s
-    return ok;                           // background revalidate() picks up what the ledger does with it
+    dropTreeDirs();
+    tree.stale = true;                   // the next view draws from this tree (it has the write) and reloads it behind
+    return ok;
   }
   const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
     + '-' + Math.random().toString(36).slice(2, 5);
@@ -3157,9 +3163,12 @@
     }
   }
 
+  // One tree reload at a time: a route's revalidate and a stale tree's share it.
+  let reloading = null;
   async function revalidate(hash) {
     const root = tree.root;
-    try { await loadTree(); } catch (e) { return; }
+    if (!reloading) reloading = loadTree().finally(() => { reloading = null; });
+    try { await reloading; } catch (e) { return; }
     const typing = document.activeElement && document.activeElement.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     if (tree.root !== root && location.hash === hash && !typing) route({ quiet: true });
   }
