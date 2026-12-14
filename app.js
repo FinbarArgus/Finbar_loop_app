@@ -168,6 +168,47 @@
     return `${ts}.json`;
   }
 
+  // Send review / Send answer (Finbar, Q-0447): the item shows as sent at once and the write runs behind. Each file is
+  // tried SEND_TRIES times (a try whose reply was lost but whose file landed counts as done). If it still fails, the
+  // sent file leaves the tree, undo() puts the reply back on the item, and a banner on any page links to it.
+  const SEND_TRIES = 3;
+  async function putRetrying(path, bytes, message) {
+    for (let k = 0; k < SEND_TRIES; k++) {
+      if (k) await new Promise((r) => setTimeout(r, 1000 * k));
+      if (await put(path, bytes, message)) return true;
+      if (await gh(repoPath(path)).then(() => true, () => false)) return true;
+    }
+    return false;
+  }
+  function sendAtOnce(dir, id, body, images, undo) {
+    const ts = stamp();
+    const names = images.map((im, k) => `${ts}-${k}.${im.ext}`);
+    const doc = { id, ...body, images: names, at: new Date().toISOString(), device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
+    const path = `${dir}/${id}/${ts}.json`;
+    tree.paths.add(path);
+    dropTreeDirs();
+    (async () => {
+      for (let k = 0; k < images.length; k++) {
+        if (!await putRetrying(`${dir}/${id}/${names[k]}`, images[k].bytes, `${id}: image for ${dir}`)) return false;
+      }
+      return putRetrying(path, new TextEncoder().encode(JSON.stringify(doc, null, 1)), `${id}: answer`);
+    })().then((ok) => {
+      if (ok) return;
+      tree.paths.delete(path);
+      dropTreeDirs();
+      undo();
+      sendFailed(id);
+    });
+  }
+  function sendFailed(id) {
+    const bar = el('div', { class: 'sendfail', role: 'alert' },
+      el('span', {}, `Not sent: your reply on ${id} did not reach GitHub after ${SEND_TRIES} tries. It is back on the item. `),
+      el('a', { href: `#/item/${id}`, onclick: () => bar.remove() }, `Open ${id}`),
+      el('button', { class: 'link', 'aria-label': 'Dismiss', onclick: () => bar.remove() }, '×'));
+    document.body.append(bar);
+    if (location.hash === `#/item/${id}`) route({ quiet: true });
+  }
+
   // ------------------------------------------------------------ images from the reader
 
   async function toImage(file) {
@@ -1404,7 +1445,13 @@
           if (rows.length) body.answers = rows;
           if (qs.length === 1) body.choice = picks[0] || null;
         }
-        await send('answers', it.id, body, imgs);
+        const kept = { prs: st.get('prs'), choice: st.get('choice'), sections: st.get('sections'), notes: { ...notes }, picks: { ...picks } };
+        sendAtOnce('answers', it.id, body, imgs, () => {
+          const s2 = store(it.id);
+          Object.entries(kept).forEach(([k, v]) => s2.set(k, v));
+          if (text) draftSet(`item.${it.id}.answer`, text);
+          if (justSent === it.id) justSent = null;
+        });
         if (it.bundle) st.set('prs', {});
         else if (it.kind === 'review') {
           st.set('choice', null);
