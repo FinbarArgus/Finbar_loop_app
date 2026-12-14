@@ -636,3 +636,10 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .mb-urgent { display: inline-flex; gap: 4px; align-items: center; }
 .mb-status[data-state=delivered] { color: var(--ok); }
 .mb-status[data-state=failed] { color: var(--bad); }
+
+/* A reply that did not reach GitHub after its retries (app.js sendFailed): shown on every page until dismissed. */
+.sendfail { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; width: min(92vw, 560px); box-sizing: border-box;
+  display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; border-radius: 10px;
+  background: var(--bad); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.sendfail span { flex: 1; }
+.sendfail a, .sendfail button.link { color: #fff; font-weight: 600; white-space: nowrap; }

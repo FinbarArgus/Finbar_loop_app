@@ -579,6 +579,83 @@ def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_send_at_once(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """Send review shows Sent and Next at once while the write runs behind (Finbar, Q-0447). A write that fails is
+    tried again (three tries); if all fail, a banner links to the item and the reply is back on it."""
+    (tmp / 'send-at-once').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'send-at-once', None)
+    ids = [loop(loop_bin, repo, 'post', 'review', f'Fit results {k}', '--from', 'HIGH-fit', '--importance', 'med',
+                '--link', f'https://example.org/fit{k}').strip()
+           for k in range(3)]
+    fail = {'n': 0}                                 # answers/ writes still to refuse
+    fake = fake_github(repo)
+
+    def handle(route):
+        if route.request.method == 'PUT' and '/contents/answers/' in route.request.url and fail['n'] > 0:
+            fail['n'] -= 1
+            return route.fulfill(status=500, body='{}')
+        return fake(route)
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.add_init_script("""(() => {
+      const f = window.fetch;
+      window.fetch = (u, o) => window.__slowPut && o && o.method === 'PUT' ? new Promise((r) => setTimeout(r, 3000)).then(() => f(u, o)) : f(u, o);
+    })()""")
+    ctx.route('https://api.github.com/**', handle)
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/review')
+    page.wait_for_selector('.card')
+
+    def review(cid, comment):
+        page.evaluate(f"location.hash = '#/item/{cid}'")
+        page.wait_for_selector(f'.item-head .id >> text={cid}')
+        page.locator('section.answer .choice-btn[data-choice="Understood"]').click()
+        page.locator('section.answer textarea').fill(comment)
+        t0 = time.time()
+        page.locator('section.answer button.primary').click()
+        page.wait_for_selector('section.answer .after >> text=Sent.')
+        return time.time() - t0
+
+    page.evaluate('window.__slowPut = true')
+    took = review(ids[0], 'slow write')
+    check(page, took < 1.0 and page.locator('section.answer .after a.next').count() == 1,
+          f'Send at once: Sent and Next shown {took:.2f} s after the click, the write held back 3 s', failures)
+    page.evaluate('window.__slowPut = false')
+    end = time.time() + 10
+    while not list((repo / 'answers' / ids[0]).glob('*.json')) and time.time() < end:
+        page.wait_for_timeout(200)
+    check(page, len(list((repo / 'answers' / ids[0]).glob('*.json'))) == 1, 'Send at once: the slow write landed', failures)
+
+    fail['n'] = 2
+    review(ids[1], 'fails twice')
+    end = time.time() + 10
+    while not list((repo / 'answers' / ids[1]).glob('*.json')) and time.time() < end:
+        page.wait_for_timeout(200)
+    check(page, len(list((repo / 'answers' / ids[1]).glob('*.json'))) == 1 and page.locator('.sendfail').count() == 0,
+          'Send at once: a write refused twice is sent on its third try, no banner', failures)
+
+    fail['n'] = 99
+    review(ids[2], 'never lands')
+    page.evaluate("location.hash = '#/list/review'")
+    page.wait_for_selector('.sendfail', timeout=15000)
+    bar = page.locator('.sendfail').inner_text()
+    check(page, ids[2] in bar and 'Not sent' in bar and not (repo / 'answers' / ids[2]).exists(),
+          f'Send at once: after three refused tries a banner names the item on another page ({bar!r})', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-send-failed.png')
+    fail['n'] = 0
+    page.locator('.sendfail a').click()
+    page.wait_for_selector(f'.item-head .id >> text={ids[2]}')
+    box = page.locator('section.answer textarea').input_value()
+    on = page.locator('section.answer .choice-btn.on').get_attribute('data-choice') if page.locator('section.answer .choice-btn.on').count() else None
+    check(page, box == 'never lands' and on == 'Understood' and page.locator('.sendfail').count() == 0,
+          f'Send at once: the failed reply is back on the item (comment {box!r}, choice {on!r}), banner gone', failures)
+    check(page, not errors, f'Send at once: no page errors {errors}', failures)
+    ctx.close()
+
+
 def check_send_next(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """Next after a send opens without waiting on GitHub: the write is already in the loaded tree (no tree reload
     before the page draws) and the next item's item.json was fetched while the sent item was open."""
@@ -2891,6 +2968,7 @@ def run(loop_bin, graph, shots):
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_quick_answer(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_send_next(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_send_at_once(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
