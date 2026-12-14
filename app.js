@@ -1487,6 +1487,65 @@
     return el('div', { class: 'ubar' }, el('div', { class: `ufill ${level}`, style: `width:${Math.min(100, pct)}%` }));
   }
 
+  // Agent classes (Finbar, Q-0448; state/agents.json from the ledger): each session's class, the one session (or
+  // Finbar) that orders its queue, an implementer's repo, and what to send it, so managers know whom to send work.
+  // Edit saves agent_requests/<stamp>.json; the ledger applies it within two minutes, and until then the row shows the
+  // edit marked "sent" (kept on this device). A row LOOP guessed for a new session is marked and links its question.
+  const AGENT_KEY = 'loop.agent.sent';
+  const agentSent = new Map(Object.entries((() => { try { return JSON.parse(localStorage.getItem(AGENT_KEY) || '{}'); } catch (e) { return {}; } })()));
+  function agentsCard(t) {
+    if (!t || !(t.agents || []).length) return '';
+    for (const [n, x] of [...agentSent]) {
+      const r = t.agents.find((a) => a.name === n);
+      if (r && r.set_at && Date.parse(r.set_at) >= Date.parse(x.at)) agentSent.delete(n);
+    }
+    safeSet(AGENT_KEY, JSON.stringify(Object.fromEntries(agentSent)));
+    const rows = t.agents.map((r) => (agentSent.has(r.name) ? { ...r, ...agentSent.get(r.name), sent: true } : r));
+    const classes = Object.keys(t.classes || {});
+    const groups = classes.map((c) => [c, rows.filter((r) => r.class === c)]);
+    const other = rows.filter((r) => !classes.includes(r.class));
+    if (other.length) groups.push(['Other', other]);
+    const row = (r) => el('div', { class: 'agrow', 'data-agent': r.name },
+      el('div', { class: 'arow' }, roleDot(r.name), el('b', {}, r.name),
+        r.guessed ? el('a', { class: 'badge guess', href: r.question ? `#/item/${r.question}` : null, title: 'LOOP\'s guess until Finbar answers' }, `guessed${r.question ? ' · ' + r.question : ''}`) : null,
+        r.sent ? el('span', { class: 'who' }, ' sent: the ledger applies it within two minutes') : null,
+        el('span', { class: 'grow' }), el('span', { class: 'who' }, `owner `, el('b', {}, r.owner || '?'))),
+      r.repo ? el('div', { class: 'who' }, 'repo ', el('code', {}, r.repo)) : null,
+      r.send_it ? el('div', { class: 'asend' }, el('span', { class: 'who' }, 'Send it: '), r.send_it) : null,
+      agentEdit(r, classes));
+    return el('section', { class: 'status-card agents' },
+      el('h3', {}, 'Agent classes ', el('span', { class: 'n' }, String(rows.length))),
+      el('div', { class: 'who' }, 'The owner orders an agent\'s queue when several sessions want it; anyone can still send it work. Managers read this before sending an implementer a job.'),
+      groups.filter(([, g]) => g.length).map(([c, g]) => el('details', { class: 'aclass', 'data-class': c, open: true },
+        el('summary', {}, el('b', {}, c), ` (${g.length}) `, el('span', { class: 'who' }, (t.classes || {})[c] || '')),
+        g.map(row))));
+  }
+
+  function agentEdit(r, classes) {
+    const cls = el('select', { name: 'class' }, classes.map((c) => el('option', { value: c, selected: c === r.class ? true : null }, c)));
+    const field = (name, value, ph) => el('input', { name, value: value || '', placeholder: ph });
+    const owner = field('owner', r.owner, 'Finbar, LOOP or a session'), repo = field('repo', r.repo, 'repo (implementers)');
+    const send = field('send_it', r.send_it, 'what to send it, one line');
+    const msg = el('span', { class: 'who' });
+    const save = el('button', {
+      onclick: async () => {
+        save.disabled = true;
+        msg.textContent = 'Sending…';
+        const at = new Date().toISOString();
+        const edit = { class: cls.value, owner: owner.value.trim(), send_it: send.value.trim(), repo: repo.value.trim() };
+        const ok = await put(`agent_requests/${stamp()}.json`,
+          new TextEncoder().encode(JSON.stringify({ name: r.name, ...edit, at }, null, 1)), `agent ${r.name}`);
+        if (!ok) { msg.textContent = 'Not sent: GitHub refused the write. Try again.'; save.disabled = false; return; }
+        agentSent.set(r.name, { ...edit, at });
+        safeSet(AGENT_KEY, JSON.stringify(Object.fromEntries(agentSent)));
+        if (location.hash.startsWith('#/status')) await showStatus();
+      },
+    }, 'Save');
+    return el('details', { class: 'aedit' }, el('summary', {}, 'Edit'),
+      el('div', { class: 'aform' }, el('label', {}, 'Class ', cls), el('label', {}, 'Owner ', owner),
+        el('label', {}, 'Send it ', send), el('label', {}, 'Repo ', repo), el('div', {}, save, ' ', msg)));
+  }
+
   // PR-review bundles: per triage class, how often the reviewer's predicted verdict matched yours (your first
   // verdict on each PR), from the shadow log's summary (state/pr_triage.json, written by `loop`).
   function triageCard(t) {
@@ -1520,10 +1579,11 @@
 
   async function showStatus() {
     await useTree();
-    const [st, plog, triage] = await Promise.all([getJSON('state/status.json'),
+    const [st, plog, triage, , agents] = await Promise.all([getJSON('state/status.json'),
       tree.paths.has('state/permissions.json') ? getJSON('state/permissions.json').catch(() => null) : null,
       tree.paths.has('state/pr_triage.json') ? getJSON('state/pr_triage.json').catch(() => null) : null,
-      index.items.length ? null : refreshIndex()]);
+      index.items.length ? null : refreshIndex(),
+      tree.paths.has('state/agents.json') ? getJSON('state/agents.json').catch(() => null) : null]);
     lastStatus = st;
     const titles = new Map(index.items.map((x) => [x.id, x.title]));
     const u = st.usage || {};
@@ -1562,9 +1622,9 @@
         messageBox(r)))
         : el('p', { class: 'empty' }, 'None.')));
     await loadMine().catch(() => {});
-    main().replaceChildren(deadlinesCard(), usage, ...sections, permissionsCard(plog), triageCard(triage),
+    main().replaceChildren(deadlinesCard(), usage, ...sections, agentsCard(agents), permissionsCard(plog), triageCard(triage),
       el('p', { class: 'foot' }, `Updated ${new Date(st.generated).toLocaleString()} · refreshed every 2 min by the loop`));
-    setPoll(async () => { await loadTree(); if (location.hash.startsWith('#/status')) await showStatus(); }, 60_000);
+    setPoll(async () => { await loadTree(); if (location.hash.startsWith('#/status') && !document.querySelector('.aedit[open]')) await showStatus(); }, 60_000);
   }
 
   // A session's priority: high, med or low; a tap sends it (see usePriorities).
