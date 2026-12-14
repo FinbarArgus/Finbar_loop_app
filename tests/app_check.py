@@ -1171,6 +1171,60 @@ def check_priorities(browser, base, loop_bin, tmp, vp, label, shots, failures):
     check(page, not errors, f'Priorities: no page errors {errors}', failures)
     ctx.close()
 
+def check_agents(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """The Status tab's agent classes (state/agents.json): rows grouped by class in the legend's order, each with its
+    owner, repo and what to send it; a guessed row is marked and links its question. Edit saves
+    agent_requests/<stamp>.json and shows the edit at once, marked sent, until the ledger's row is newer."""
+    (tmp / 'agents').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'agents', None)
+    (repo / 'state').mkdir(exist_ok=True)
+    table = {'classes': {'Director': 'asks Finbar', 'Implementer': 'builds what managers send it', 'Manager': 'owns a workstream'},
+             'agents': [{'name': 'LOOP', 'class': 'Director', 'owner': 'Finbar', 'send_it': 'questions for Finbar'},
+                        {'name': 'IMPLEMENT-ca', 'class': 'Implementer', 'owner': 'LOOP', 'repo': 'physiomelinks/circulatory_autogen',
+                         'send_it': 'libcuflynx features and fixes', 'set_at': '2026-12-14T00:00:00Z'},
+                        {'name': 'paper-x', 'class': 'Manager', 'owner': 'Finbar', 'guessed': True, 'question': 'Q-0009'}]}
+    (repo / 'state' / 'agents.json').write_text(json.dumps(table))
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/status')
+    page.wait_for_selector('.agents .agrow')
+    groups = page.evaluate("[...document.querySelectorAll('.agents .aclass')].map((d) => [d.dataset.class, d.querySelectorAll('.agrow').length])")
+    imp = page.locator('.agrow[data-agent="IMPLEMENT-ca"]').inner_text()
+    guess = page.locator('.agrow[data-agent="paper-x"] a.badge.guess')
+    check(page, groups == [['Director', 1], ['Implementer', 1], ['Manager', 1]] and 'LOOP' in imp
+          and 'physiomelinks/circulatory_autogen' in imp and 'libcuflynx features and fixes' in imp
+          and guess.count() == 1 and guess.get_attribute('href') == '#/item/Q-0009',
+          f'Agents: grouped by class with owner, repo and what to send it; the guess links its question ({groups})', failures)
+    if shots:
+        page.locator('.agents').screenshot(path=f'{shots}/{label}-status-agents.png')
+    row = page.locator('.agrow[data-agent="IMPLEMENT-ca"]')
+    row.locator('.aedit > summary').click()
+    row.locator('input[name="send_it"]').fill('CA work: CellML generation, calibration')
+    row.locator('select[name="class"]').select_option('Manager')
+    row.locator('.aform button').click()
+    page.wait_for_selector('.aclass[data-class="Manager"] .agrow[data-agent="IMPLEMENT-ca"]')
+    sent = [json.loads(f.read_text()) for f in sorted((repo / 'agent_requests').glob('*.json'))]
+    text = page.locator('.agrow[data-agent="IMPLEMENT-ca"]').inner_text()
+    check(page, len(sent) == 1 and sent[0]['name'] == 'IMPLEMENT-ca' and sent[0]['class'] == 'Manager'
+          and sent[0]['send_it'] == 'CA work: CellML generation, calibration' and 'sent' in text and 'CA work' in text,
+          f'Agents: Edit saves the request and shows it at once, marked sent ({sent})', failures)
+    table['agents'][1].update({'class': 'Manager', 'send_it': sent[0]['send_it'], 'set_at': sent[0]['at']})
+    (repo / 'state' / 'agents.json').write_text(json.dumps(table))
+    for f in (repo / 'agent_requests').glob('*.json'):
+        f.unlink()
+    page.reload()
+    page.wait_for_selector('.aclass[data-class="Manager"] .agrow[data-agent="IMPLEMENT-ca"]')
+    check(page, 'sent' not in page.locator('.agrow[data-agent="IMPLEMENT-ca"]').inner_text(),
+          'Agents: once the ledger has the edit, "sent" goes', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Agents: no sideways scroll', failures)
+    check(page, not errors, f'Agents: no page errors {errors}', failures)
+    ctx.close()
+
+
 def run(loop_bin, graph, shots):
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as t:
@@ -2973,6 +3027,7 @@ def run(loop_bin, graph, shots):
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_agents(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_message_bar(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
 
             ctx = browser.new_context()
