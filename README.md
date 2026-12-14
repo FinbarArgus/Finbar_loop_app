@@ -40,6 +40,7 @@ This repository holds code only. The items, figures and answers are in the priva
 | `tests/app_check.py` | Headless check against a fake GitHub API (Playwright) |
 | `tests/tab_speed.py` | Times switching the top tabs, with a delay per API request |
 | `tests/later_speed.py` | Times a Later / Move to Now click until the card moves, with a delay per request and per write |
+| `tests/send_speed.py` | Times Send review and Next on the live ledger's tree and index, with a delay per request and per write; `--profile` lists the slowest functions |
 
 The content-security policy lets the page run only its own scripts and talk only to `api.github.com`. `collab.html` talks only to this site and the relay (`*.workers.dev`).
 
@@ -49,4 +50,10 @@ The content-security policy lets the page run only its own scripts and talk only
     python tests/tab_speed.py --loop <data repo>/bin/loop [--delay 0.15] [--entries 60] [--width 390]
 
 Views draw from the last loaded repo tree and the JSON files cached by blob sha, then reload the tree in the
-background and redraw if it changed. A write marks the tree stale, so the redraw after it reloads.
+background and redraw if it changed. A write adds its file to the loaded tree, so the next view draws at once; the
+background reload picks up what the ledger does with it. An item page also fetches the next item's item.json, so
+Next opens without a request.
+
+    python tests/send_speed.py --ledger <data repo checkout> --tree tree.json --index index.json [--cpu 4] [--profile]
+
+times Send review and Next on the live ledger's tree and index (sizes as Finbar has them), with a phone-like CPU.
