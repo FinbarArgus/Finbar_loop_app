@@ -101,8 +101,25 @@
     if (tree.at && !tree.stale && Date.now() - tree.at < 300_000) { treeWasCached = true; return tree; }
     return loadTree();
   }
-  const filesIn = (dir) => [...tree.paths].filter((p) => p.startsWith(dir + '/') && p.endsWith('.json')
-    && p.split('/').length === dir.split('/').length + 1).map((p) => p.split('/').pop()).sort();
+  // The .json file names directly in a folder, sorted. The tree's paths are grouped by folder once per tree
+  // (the board calls this several times per item); dropTreeDirs() after adding or deleting a path.
+  let treeDirs = null;
+  const dropTreeDirs = () => { treeDirs = null; };
+  function filesIn(dir) {
+    if (!treeDirs || treeDirs.paths !== tree.paths) {
+      const map = new Map();
+      for (const p of tree.paths) {
+        if (!p.endsWith('.json')) continue;
+        const k = p.lastIndexOf('/');
+        const d = p.slice(0, Math.max(k, 0));
+        if (!map.has(d)) map.set(d, []);
+        map.get(d).push(p.slice(k + 1));
+      }
+      map.forEach((names) => names.sort());
+      treeDirs = { paths: tree.paths, map };
+    }
+    return (treeDirs.map.get(dir) || []).slice();
+  }
 
   function b64(bytes) {
     let s = '';
@@ -122,8 +139,8 @@
       return true;
     }).catch(() => false);
     tree.paths.add(path);
-    tree.stale = true;                   // the redraw after a write reloads the tree
-    return ok;
+    dropTreeDirs();                      // the tree has the write: the next view draws from it, and route()'s
+    return ok;                           // background revalidate() picks up what the ledger does with it
   }
   const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
     + '-' + Math.random().toString(36).slice(2, 5);
@@ -458,6 +475,7 @@
     return put(path, new TextEncoder().encode(JSON.stringify(body, null, 1)), `${row.id}: ${on ? 'later' : 'now'}`).then((ok) => {
       if (ok) return true;
       tree.paths.delete(path);
+      dropTreeDirs();
       if (pendingLabels.get(row.id) === mine) pendingLabels.delete(row.id);
       row.later = laterIn(row);
       return false;
@@ -1149,6 +1167,9 @@
     };
     refreshItem = () => check(true);
     schedule();
+    // Next opens at once: its item.json is fetched now, cached by its blob sha.
+    const after = nextAfter(id).next;
+    if (after) getJSON(`items/${after.id}/item.json`).catch(() => {});
   }
 
   // Detail requests (from the reader) and the detail added for each, in time order. keep(x) picks which

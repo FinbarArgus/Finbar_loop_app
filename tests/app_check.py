@@ -579,6 +579,49 @@ def check_sending(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_send_next(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """Next after a send opens without waiting on GitHub: the write is already in the loaded tree (no tree reload
+    before the page draws) and the next item's item.json was fetched while the sent item was open."""
+    (tmp / 'send-next').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'send-next', None)
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.add_init_script("""(() => {
+      const f = window.fetch; window.__fetches = [];
+      window.fetch = (u, o) => {
+        window.__fetches.push({ u: String(u), t: performance.now() });
+        return window.__slowTree && String(u).includes('/git/trees/') ? new Promise((r) => setTimeout(r, 2000)).then(() => f(u, o)) : f(u, o);
+      };
+    })()""")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    page.goto(base + '#/list/question')
+    page.wait_for_selector('.card')
+    page.evaluate("location.hash = '#/item/Q-0001'")
+    page.wait_for_selector('.item-head .id >> text=Q-0001')
+    page.locator('.question .choice-btn').first.click()
+    page.locator('section.answer button.primary').click()
+    nxt = page.locator('section.answer .after a.next')
+    nxt.wait_for()
+    target = nxt.get_attribute('href').split('/')[-1]
+    page.wait_for_timeout(500)                      # the prefetch of the next item has had time to finish
+    page.evaluate("""(id) => {
+      window.__fetches = []; window.__drawn = null; window.__slowTree = true; window.__clicked = performance.now();
+      new MutationObserver((ms, o) => {
+        const x = document.querySelector('.item-head .id');
+        if (x && x.textContent === id) { window.__drawn = performance.now(); o.disconnect(); }
+      }).observe(document.getElementById('main'), { childList: true, subtree: true });
+    }""", target)
+    nxt.click()
+    page.wait_for_selector(f'.item-head .id >> text={target}')
+    ms = page.evaluate("window.__drawn - window.__clicked")
+    before = page.evaluate("window.__fetches.filter(x => x.t <= window.__drawn).map(x => x.u)")
+    check(page, ms < 1000, f'Next after a send draws {target} without waiting on a tree reload (2 s here): {ms:.0f} ms', failures)
+    check(page, not [u for u in before if f'/items/{target}/item.json' in u],
+          f'Next after a send: {target}\'s item.json was fetched before the click {before}', failures)
+    ctx.close()
+
+
 def check_quick_answer(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """Quick answer (Finbar, 2026-12-04): a right-click on a card (on a phone a long-press released without moving)
     opens a menu of the entry's options; picking one sends the Answer button's record, which the ledger reads."""
@@ -2847,6 +2890,7 @@ def run(loop_bin, graph, shots):
                 check_file_links(browser, base, repo, vp, label, failures)
                 check_sending(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_quick_answer(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_send_next(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
