@@ -1640,6 +1640,22 @@ def run(loop_bin, graph, shots):
                       and page.locator('.diagram .legend .mark').count() == 3, 'diagram change marks and legend', failures)
                 check(page, 'old loader' in page.locator('.diagram .pbox').first.inner_text(), 'diagram lists edges to non-neighbours', failures)
 
+                # A draw left behind does not paint over the page: R-0001 opened (its item.json slow, nothing cached
+                # after the reload), then Q-0003 at once; Q-0003 stays once R-0001's file arrives.
+                page.goto(base + '#/list')
+                page.reload()
+                page.wait_for_selector('.card')
+                page.evaluate("""() => { const f = window.fetch; window.__unslow = () => { window.fetch = f; };
+                  window.fetch = (u, o) => String(u).includes('/contents/items/R-0001/')
+                    ? new Promise((r) => setTimeout(r, 2000)).then(() => f(u, o)) : f(u, o); }""")
+                page.evaluate("location.hash = '#/item/R-0001'")
+                page.evaluate("location.hash = '#/item/Q-0003'")
+                page.wait_for_selector('.question .qtitle')
+                page.wait_for_timeout(2500)
+                check(page, page.locator('.item-head .id').inner_text() == 'Q-0003' and page.locator('.question .qtitle').count() == 2,
+                      'a slow draw of an item left behind does not paint over the item opened after it', failures)
+                page.evaluate('window.__unslow()')
+
                 # A batch: one card per question, picks per question, a detail asked on question 2
                 # answered inside its card, one send, then Next.
                 page.goto(base + '#/item/Q-0003')
@@ -2053,8 +2069,14 @@ def run(loop_bin, graph, shots):
                 (repo / 'state' / 'citations.json').write_text(json.dumps({'dois': {doi: {'count': 12, 'status': 'ok'}}}))
                 d = page.locator('.mrow', has_text='Paper 1 draft').locator('.wdoi')
                 d.fill('https://doi.org/' + doi)
+                # The redraw after the save reads entries slowly here, so the tree reload behind it ends while the DOI
+                # box (still focused) is on the page: the redraw it holds back runs once that box has gone.
+                page.evaluate("""() => { const f = window.fetch; window.__unslow = () => { window.fetch = f; };
+                  window.fetch = (u, o) => (!o || !o.method || o.method === 'GET') && String(u).includes('/contents/personal/')
+                    ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o); }""")
                 d.dispatch_event('change')
-                page.wait_for_selector('.mrow .badge >> text=12 citations')
+                page.wait_for_selector('.mrow .badge >> text=12 citations', timeout=10000)
+                page.evaluate('window.__unslow()')
                 w = rj(wid)
                 check(page, w['draft'] == 2 and w['submitted'] and w.get('submitted_at') and w['doi'] == doi and not w['done'],
                       f'Write: draft v2, submitted, DOI saved {w}', failures)

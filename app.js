@@ -421,6 +421,7 @@
   let index = { items: [] };
   let poller = null;
   let refreshItem = null;            // redraws the open item's thread and answers in place
+  let drawSeq = 0;                   // counts routes: a draw started before the latest one drops its result
   // After a send: a failed redraw is left to the next poll, so it never reads as a failed send.
   const redraw = async () => { try { if (refreshItem) await refreshItem(); } catch (e) { console.warn('redraw', e); } };
   let justSent = null;               // id of the item whose answer was just sent (shows Next)
@@ -1073,7 +1074,9 @@
   };
 
   async function showItem(id) {
+    const seq = drawSeq;
     const [it] = await Promise.all([getJSON(`items/${id}/item.json`), refreshIndex()]);
+    if (seq !== drawSeq) return;           // a later route drew the page while this one waited: it would paint over it
     window.LoopRender.setMacros(it.macros);
     const st = store(id);
     const qs = questionsOf(it);
@@ -3238,6 +3241,8 @@
     if (h[0] === 'mine') { location.replace(`#/manual${h[1] ? '/' + h[1] : ''}`); return; }   // the tab's old name
     if (h[0] === 'hills') { location.replace('#/tree'); return; }                               // the farm is under the tree
     refreshItem = null;
+    clearTimeout(idleRoute);              // this draw is newer than any redraw waiting on focus
+    drawSeq += 1;
     if (!quiet) { justSent = null; barSelected = null; }
     treeWasCached = false;
     placeBar();
@@ -3276,8 +3281,19 @@
     const root = tree.root;
     if (!reloading) reloading = loadTree().finally(() => { reloading = null; });
     try { await reloading; } catch (e) { return; }
-    const typing = document.activeElement && document.activeElement.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-    if (tree.root !== root && location.hash === hash && !typing) route({ quiet: true });
+    if (tree.root !== root) routeWhenIdle(hash);
+  }
+  // A quiet redraw waits while a box in the view holds focus (it would wipe the typing), and runs once focus leaves it
+  // or the box leaves the page: the reload can finish while a redraw is still swapping the view, its old box focused.
+  let idleRoute = null;
+  function routeWhenIdle(hash) {
+    clearTimeout(idleRoute);
+    if (location.hash !== hash) return;
+    const a = document.activeElement;
+    const typing = a && a.closest('#main') && (/^(TEXTAREA|SELECT)$/.test(a.tagName)
+      || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file)$/.test(a.type)));
+    if (typing) idleRoute = setTimeout(() => routeWhenIdle(hash), 1000);
+    else route({ quiet: true });
   }
 
   window.addEventListener('hashchange', route);
