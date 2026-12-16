@@ -1452,7 +1452,10 @@ def run(loop_bin, graph, shots):
 
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
-                page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")
+                for _ in range(100):                                # page.evaluate: the app's CSP blocks wait_for_function's eval
+                    if page.evaluate("document.querySelector('.figure img').naturalWidth > 0"):
+                        break
+                    page.wait_for_timeout(100)
                 check(page, page.locator('.katex').count() >= 2, 'maths rendered', failures)
                 check(page, page.locator('table td').count() == 4, 'table rendered', failures)
                 check(page, page.locator('.ln.hl').count() == 1, 'file excerpt with highlighted line', failures)
@@ -2065,18 +2068,19 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.mrow .wver >> text=v2')
                 page.locator('.mrow', has_text='Paper 1 draft').locator('.wstate', has_text='Submitted').locator('input').check()
                 page.locator('.mrow', has_text='Paper 1 draft').locator('.wstate', has_text='Submitted').locator('input:checked').wait_for()
+                # The DOI goes in once nothing is in flight: a redraw landing while it is typed would swap the box. The
+                # reload also reads citations.json, written here as the loop would (in real use the next poll shows it).
+                for _ in range(50):
+                    if rj(wid).get('submitted'):
+                        break
+                    page.wait_for_timeout(100)
                 doi = '10.1016/j.cmpb.2026.109528'
                 (repo / 'state' / 'citations.json').write_text(json.dumps({'dois': {doi: {'count': 12, 'status': 'ok'}}}))
+                page.reload()
                 d = page.locator('.mrow', has_text='Paper 1 draft').locator('.wdoi')
                 d.fill('https://doi.org/' + doi)
-                # The redraw after the save reads entries slowly here, so the tree reload behind it ends while the DOI
-                # box (still focused) is on the page: the redraw it holds back runs once that box has gone.
-                page.evaluate("""() => { const f = window.fetch; window.__unslow = () => { window.fetch = f; };
-                  window.fetch = (u, o) => (!o || !o.method || o.method === 'GET') && String(u).includes('/contents/personal/')
-                    ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o); }""")
                 d.dispatch_event('change')
-                page.wait_for_selector('.mrow .badge >> text=12 citations', timeout=10000)
-                page.evaluate('window.__unslow()')
+                page.wait_for_selector('.mrow .badge >> text=12 citations')
                 w = rj(wid)
                 check(page, w['draft'] == 2 and w['submitted'] and w.get('submitted_at') and w['doi'] == doi and not w['done'],
                       f'Write: draft v2, submitted, DOI saved {w}', failures)

@@ -3241,7 +3241,6 @@
     if (h[0] === 'mine') { location.replace(`#/manual${h[1] ? '/' + h[1] : ''}`); return; }   // the tab's old name
     if (h[0] === 'hills') { location.replace('#/tree'); return; }                               // the farm is under the tree
     refreshItem = null;
-    clearTimeout(idleRoute);              // this draw is newer than any redraw waiting on focus
     drawSeq += 1;
     if (!quiet) { justSent = null; barSelected = null; }
     treeWasCached = false;
@@ -3281,19 +3280,8 @@
     const root = tree.root;
     if (!reloading) reloading = loadTree().finally(() => { reloading = null; });
     try { await reloading; } catch (e) { return; }
-    if (tree.root !== root) routeWhenIdle(hash);
-  }
-  // A quiet redraw waits while a box in the view holds focus (it would wipe the typing), and runs once focus leaves it
-  // or the box leaves the page: the reload can finish while a redraw is still swapping the view, its old box focused.
-  let idleRoute = null;
-  function routeWhenIdle(hash) {
-    clearTimeout(idleRoute);
-    if (location.hash !== hash) return;
-    const a = document.activeElement;
-    const typing = a && a.closest('#main') && (/^(TEXTAREA|SELECT)$/.test(a.tagName)
-      || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file)$/.test(a.type)));
-    if (typing) idleRoute = setTimeout(() => routeWhenIdle(hash), 1000);
-    else route({ quiet: true });
+    const typing = document.activeElement && document.activeElement.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (tree.root !== root && location.hash === hash && !typing) route({ quiet: true });
   }
 
   window.addEventListener('hashchange', route);
