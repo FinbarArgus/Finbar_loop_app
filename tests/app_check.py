@@ -1452,7 +1452,10 @@ def run(loop_bin, graph, shots):
 
                 page.goto(base + '#/item/Q-0001')
                 page.wait_for_selector('.figure img[src^="blob:"]')
-                page.wait_for_function("document.querySelector('.figure img').naturalWidth > 0")
+                for _ in range(100):                                # page.evaluate: the app's CSP blocks wait_for_function's eval
+                    if page.evaluate("document.querySelector('.figure img').naturalWidth > 0"):
+                        break
+                    page.wait_for_timeout(100)
                 check(page, page.locator('.katex').count() >= 2, 'maths rendered', failures)
                 check(page, page.locator('table td').count() == 4, 'table rendered', failures)
                 check(page, page.locator('.ln.hl').count() == 1, 'file excerpt with highlighted line', failures)
@@ -1639,6 +1642,22 @@ def run(loop_bin, graph, shots):
                 check(page, page.locator('.diagram .pbox.removed.struck').count() == 1
                       and page.locator('.diagram .legend .mark').count() == 3, 'diagram change marks and legend', failures)
                 check(page, 'old loader' in page.locator('.diagram .pbox').first.inner_text(), 'diagram lists edges to non-neighbours', failures)
+
+                # A draw left behind does not paint over the page: R-0001 opened (its item.json slow, nothing cached
+                # after the reload), then Q-0003 at once; Q-0003 stays once R-0001's file arrives.
+                page.goto(base + '#/list')
+                page.reload()
+                page.wait_for_selector('.card')
+                page.evaluate("""() => { const f = window.fetch; window.__unslow = () => { window.fetch = f; };
+                  window.fetch = (u, o) => String(u).includes('/contents/items/R-0001/')
+                    ? new Promise((r) => setTimeout(r, 2000)).then(() => f(u, o)) : f(u, o); }""")
+                page.evaluate("location.hash = '#/item/R-0001'")
+                page.evaluate("location.hash = '#/item/Q-0003'")
+                page.wait_for_selector('.question .qtitle')
+                page.wait_for_timeout(2500)
+                check(page, page.locator('.item-head .id').inner_text() == 'Q-0003' and page.locator('.question .qtitle').count() == 2,
+                      'a slow draw of an item left behind does not paint over the item opened after it', failures)
+                page.evaluate('window.__unslow()')
 
                 # A batch: one card per question, picks per question, a detail asked on question 2
                 # answered inside its card, one send, then Next.
@@ -2049,8 +2068,15 @@ def run(loop_bin, graph, shots):
                 page.wait_for_selector('.mrow .wver >> text=v2')
                 page.locator('.mrow', has_text='Paper 1 draft').locator('.wstate', has_text='Submitted').locator('input').check()
                 page.locator('.mrow', has_text='Paper 1 draft').locator('.wstate', has_text='Submitted').locator('input:checked').wait_for()
+                # The DOI goes in once nothing is in flight: a redraw landing while it is typed would swap the box. The
+                # reload also reads citations.json, written here as the loop would (in real use the next poll shows it).
+                for _ in range(50):
+                    if rj(wid).get('submitted'):
+                        break
+                    page.wait_for_timeout(100)
                 doi = '10.1016/j.cmpb.2026.109528'
                 (repo / 'state' / 'citations.json').write_text(json.dumps({'dois': {doi: {'count': 12, 'status': 'ok'}}}))
+                page.reload()
                 d = page.locator('.mrow', has_text='Paper 1 draft').locator('.wdoi')
                 d.fill('https://doi.org/' + doi)
                 d.dispatch_event('change')

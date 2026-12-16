@@ -421,6 +421,7 @@
   let index = { items: [] };
   let poller = null;
   let refreshItem = null;            // redraws the open item's thread and answers in place
+  let drawSeq = 0;                   // counts routes: a draw started before the latest one drops its result
   // After a send: a failed redraw is left to the next poll, so it never reads as a failed send.
   const redraw = async () => { try { if (refreshItem) await refreshItem(); } catch (e) { console.warn('redraw', e); } };
   let justSent = null;               // id of the item whose answer was just sent (shows Next)
@@ -1073,7 +1074,9 @@
   };
 
   async function showItem(id) {
+    const seq = drawSeq;
     const [it] = await Promise.all([getJSON(`items/${id}/item.json`), refreshIndex()]);
+    if (seq !== drawSeq) return;           // a later route drew the page while this one waited: it would paint over it
     window.LoopRender.setMacros(it.macros);
     const st = store(id);
     const qs = questionsOf(it);
@@ -3238,6 +3241,7 @@
     if (h[0] === 'mine') { location.replace(`#/manual${h[1] ? '/' + h[1] : ''}`); return; }   // the tab's old name
     if (h[0] === 'hills') { location.replace('#/tree'); return; }                               // the farm is under the tree
     refreshItem = null;
+    drawSeq += 1;
     if (!quiet) { justSent = null; barSelected = null; }
     treeWasCached = false;
     placeBar();
