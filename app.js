@@ -53,19 +53,16 @@
   const FILE_TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
     webp: 'image/webp', txt: 'text/plain', csv: 'text/csv', json: 'application/json' };
   const fileType = (p) => FILE_TYPES[(p.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
-  const blobCache = new Map();   // path -> Promise<{ file, url }>
-  const blobReady = new Map();   // path -> { file, url }, once loaded: lets a tap open it without awaiting
-  function fileBlob(p) {
-    if (!blobCache.has(p)) {
-      blobCache.set(p, gh(repoPath(p), { raw: true }).then((r) => r.blob()).then((b) => {
-        const file = new File([b], p.split('/').pop(), { type: fileType(p) });
-        const f = { file, url: URL.createObjectURL(file) };
-        blobReady.set(p, f);
-        return f;
-      }));
-    }
-    return blobCache.get(p);
-  }
+  // Loaded once per blob sha: a figure `loop update` replaced under the same name is loaded again.
+  const blobs = window.LoopBlobs.create({
+    load: (p) => gh(repoPath(p), { raw: true }).then((r) => r.blob()).then((b) => {
+      const file = new File([b], p.split('/').pop(), { type: fileType(p) });
+      return { file, url: URL.createObjectURL(file) };
+    }),
+    version: (p) => tree.sha.get(p),
+    revoke: (u) => URL.revokeObjectURL(u),
+  });
+  const fileBlob = (p) => blobs.get(p);
   async function fileUrl(p) {
     return (await fileBlob(p)).url;
   }
@@ -2046,7 +2043,7 @@
       const p = `personal/${e.id}/${n}`;
       const a = el('a', { href: '#', class: 'flink', onpointerdown: () => { fileBlob(p).catch(() => {}); }, onclick: async (ev) => {
         ev.preventDefault();
-        const ready = blobReady.get(p);
+        const ready = blobs.ready(p);
         if (ready && standalone()) return shareFile(ready, a);
         if (ready) return void window.open(ready.url, '_blank');
         const w = standalone() ? null : window.open('', '_blank');
@@ -2056,7 +2053,7 @@
         try {
           f = await fileBlob(p);
         } catch {
-          blobCache.delete(p);
+          blobs.drop(p);
           if (w) w.close();
           a.classList.remove('loading');
           a.textContent = `${n} (couldn't load: tap to retry)`;

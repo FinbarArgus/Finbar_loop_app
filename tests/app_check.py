@@ -11,6 +11,8 @@ and no sideways scrolling.
 """
 import datetime as dt
 import argparse
+import zlib
+import struct
 import base64
 import hashlib
 import http.server
@@ -839,6 +841,47 @@ def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector(f'.item-head .id >> text={qid}')
     check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'About: no sideways scroll', failures)
     check(page, not errors, f'About: no page errors {errors}', failures)
+    ctx.close()
+
+
+def png(w, h):
+    """A blank w x h RGB PNG."""
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    raw = b''.join(b'\0' + b'\0' * 3 * w for _ in range(h))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+
+def check_figure_update(browser, base, loop_bin, tmp, vp, label, failures):
+    """T-1193: a figure `loop update --figure` replaces under the same name shows its new picture once the app
+    reloads the tree (here the refresh button), not the copy it loaded before (R-0522's speedup_main.png)."""
+    d = tmp / 'figupdate'
+    d.mkdir()
+    repo = make_fixture(loop_bin, d, None)
+    (d / 'c.json').write_text(json.dumps({'title': 'Speed-up', 'blocks': [{'type': 'figure', 'src': 'fig.png', 'caption': 'v'}]}))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-oxy', '--importance', 'low', '--spec', str(d / 'c.json')).strip()
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + f'#/item/{cid}')
+    page.evaluate('window.LoopApp.route()')
+    width = "(() => { const i = document.querySelector('figure img, .figure img, img[alt]'); return i && i.complete ? i.naturalWidth : 0; })()"
+
+    def wait_width(want, secs=10):                       # polled here: the app's CSP forbids wait_for_function's eval
+        end = time.time() + secs
+        while page.evaluate(width) != want and time.time() < end:
+            page.wait_for_timeout(100)
+        return page.evaluate(width) == want
+    check(page, wait_width(64), 'Figure update: the posted fig.png shows', failures)
+    (d / 'new').mkdir()
+    (d / 'new' / 'fig.png').write_bytes(png(32, 16))
+    loop(loop_bin, repo, 'update', cid, '--figure', str(d / 'new' / 'fig.png'))
+    page.click('#refresh')
+    check(page, wait_width(32), f'Figure update: the replaced fig.png shows its new picture (width {page.evaluate(width)}, want 32)', failures)
+    check(page, not errors, f'Figure update: no page errors {errors}', failures)
     ctx.close()
 
 
@@ -3050,6 +3093,7 @@ def run(loop_bin, graph, shots):
                 check_send_next(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_send_at_once(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
