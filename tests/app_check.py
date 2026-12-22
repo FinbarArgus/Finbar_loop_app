@@ -2524,6 +2524,27 @@ def run(loop_bin, graph, shots):
                 check(page, narrow(), 'bundle: no sideways scroll', failures)
                 if shots:
                     page.screenshot(path=f'{shots}/{label}-bundle.png', full_page=True)
+                # A row its review agent passed (`loop auto-approve`, kept in the item's auto_verdicts) says who approved it and is
+                # not one of Finbar's verdicts; one recorded at another head than the row's does not count.
+                aid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-merge-coordination-3', '--category', 'pr',
+                           '--spec', str(repo.parent / 'bundle.json'))
+                ap = repo / f'items/{aid}/item.json'
+                auto = lambda k, head: {'repo': 'CA', 'pr': k, 'verdict': 'approve', 'by': 'review-backend', 'head': head,
+                                        'at': '2026-12-23T10:00:00+13:00', 'text': 'Built the docs; the links work'}
+                ap.write_text(json.dumps({**json.loads(ap.read_text()), 'page': 'pr-review', 'bundle': it['bundle'],
+                                          'auto_verdicts': [auto(651, 'abc1234'), auto(652, 'fff1234')]}))
+                page.goto(base + f'#/item/{aid}')
+                page.reload()
+                page.wait_for_selector('.bundle .bgiven')
+                given = page.locator('.bundle .bgiven').all_inner_texts()
+                check(page, len(given) == 1 and given[0].startswith('Auto-approved by review-backend — Built the docs; the links work')
+                      and '0 of 3 with your verdict, 1 auto-approved' in page.locator('.bundle').inner_text()
+                      and page.locator('.bundle .bapprove-low').inner_text() == 'Approve all low (1)'
+                      and not page.locator('.bundle .v-approve.sent').count() and narrow(),
+                      f'Bundle: an auto-approved row names its reviewer; one at an old head does not count {given}', failures)
+                if shots:
+                    page.locator('.bundle').screenshot(path=f'{shots}/{label}-bundle-auto.png')
+                loop(loop_bin, repo, 'close', aid)
                 (repo / 'state/pr_triage.json').write_text(json.dumps({'classes': {
                     'high': {'reviews': 1, 'answered': 1, 'change_requests': 1, 'agreed': 0, 'agreement': 0.0},
                     'low': {'reviews': 2, 'answered': 2, 'change_requests': 0, 'agreed': 2, 'agreement': 1.0}}, 'recent': []}))

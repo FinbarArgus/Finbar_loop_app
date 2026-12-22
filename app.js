@@ -1195,11 +1195,11 @@
     main().replaceChildren(head, body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '',
       ...(bundlePanel ? [bundlePanel] : []), askedBox(id) || '', answerPanel, foot);
     requestAnimationFrame(() => window.LoopRender.fitWide(main()));
-    let sig = JSON.stringify([it.details, it.forwarded]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
+    let sig = JSON.stringify([it.details, it.forwarded, it.auto_verdicts]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
     const check = async (force) => {
       if (!force) await loadTree();
       const fresh = await getJSON(`items/${id}/item.json`);
-      const s = JSON.stringify([fresh.details, fresh.forwarded]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
+      const s = JSON.stringify([fresh.details, fresh.forwarded, fresh.auto_verdicts]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
       if (force || s !== sig) {
         sig = s;
         Object.assign(it, fresh);
@@ -1278,9 +1278,17 @@
   // ------------------------------------------------------------ PR-review bundles: a verdict per PR
 
   const prKey = (p) => `${p.repo}#${p.pr}`;
-  // Each bundled PR's latest verdict over the answers sent: {key: {verdict, text, at}}.
+  // Each bundled PR's verdict: the latest over the answers sent, else the automatic one the ledger recorded once a
+  // review agent passed the row (auto: the agent), while the row keeps the head it passed.
+  // {key: {verdict, text, at, auto}}.
   async function bundleGiven(it) {
     const out = {};
+    for (const r of it.auto_verdicts || []) {
+      const p = (it.bundle.prs || []).find((x) => prKey(x) === prKey(r));
+      if (p && p.head && (r.head.startsWith(p.head) || p.head.startsWith(r.head))) {
+        out[prKey(r)] = { verdict: r.verdict, text: r.text || '', at: r.at, auto: r.by };
+      }
+    }
     for (const name of filesIn(`answers/${it.id}`)) {
       const a = await getJSON(`answers/${it.id}/${name}`).catch(() => null);
       for (const r of (a && a.prs) || []) if (r.verdict) out[prKey(r)] = { verdict: r.verdict, text: r.text || '', at: a.at };
@@ -1301,7 +1309,7 @@
       const note = el('textarea', { rows: 1, class: 'qnote', placeholder: 'Note (what to change)' });
       note.value = cur.text || '';
       note.addEventListener('input', () => { pend[k] = { ...(pend[k] || {}), text: note.value }; st.set('prs', pend); });
-      const btn = (v, label) => el('button', { class: `choice-btn v-${v}` + (cur.verdict === v ? ' on' : '') + (g && g.verdict === v ? ' sent' : ''), onclick: () => {
+      const btn = (v, label) => el('button', { class: `choice-btn v-${v}` + (cur.verdict === v ? ' on' : '') + (g && !g.auto && g.verdict === v ? ' sent' : ''), onclick: () => {
         pend[k] = { ...(pend[k] || {}), verdict: (pend[k] || {}).verdict === v ? null : v };
         save();
         drawBundle(box, it, st, given, body, after);
@@ -1317,15 +1325,16 @@
             sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
           } }, 'Review ↑') : null),
         el('div', { class: 'bwhy', html: inline(p.why || '') }),
-        g ? el('div', { class: `bgiven ${g.verdict}` }, `You sent: ${g.verdict === 'approve' ? 'approve' : 'changes'}`,
+        g ? el('div', { class: `bgiven ${g.verdict}` }, g.auto ? `Auto-approved by ${g.auto}` : `You sent: ${g.verdict === 'approve' ? 'approve' : 'changes'}`,
           g.text ? ` — ${g.text}` : '', g.at ? ` · ${age(g.at)} ago` : '') : null,
         el('div', { class: 'choices bverdict' }, btn('approve', 'Approve'), btn('changes', 'Changes')),
         note);
     });
-    const done = prs.filter((p) => given[prKey(p)]).length;
+    const autos = prs.filter((p) => (given[prKey(p)] || {}).auto).length;
+    const done = prs.filter((p) => given[prKey(p)]).length - autos;
     box.replaceChildren(
       el('div', { class: 'brow' }, el('h3', {}, `Bundle ${it.bundle.title || it.bundle.id}`),
-        el('span', { class: 'n' }, ` ${done} of ${prs.length} with your verdict`), el('span', { class: 'grow' }),
+        el('span', { class: 'n' }, ` ${done} of ${prs.length} with your verdict${autos ? `, ${autos} auto-approved` : ''}`), el('span', { class: 'grow' }),
         lows.length ? el('button', { class: 'ghost bapprove-low', onclick: () => {
           lows.forEach((p) => { pend[prKey(p)] = { ...(pend[prKey(p)] || {}), verdict: 'approve' }; });
           save();
