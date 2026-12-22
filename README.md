@@ -32,6 +32,7 @@ This repository holds code only. The items, figures and answers are in the priva
 | File | Purpose |
 |---|---|
 | `render.js` | Block templates (`text`, `figure`, `file`, `provenance`, `outside_workflow`, `quiz`, `checklist`) |
+| `openapps.js` | The `open-in-apps` block: sends the page's study and model to the CUFLynx server on this computer, which passes the model to PhLynx, and shows how each window got on |
 | `app.js` | GitHub client, board, item view, answer and detail boxes |
 | `collab.html`, `collab.js` | A collab entry's shared page: decrypts `collab/<page>/page.bin` with the key in the link's #fragment, renders it with each section's thread (people's messages and Finbar's replies), and sends recipients' entries to the feedback relay (the loop repo's README, "Collab entries") |
 | `collab/` | The shared pages, written by `loop collab-sync`: ciphertext and an open/closed flag only |
@@ -42,7 +43,7 @@ This repository holds code only. The items, figures and answers are in the priva
 | `tests/later_speed.py` | Times a Later / Move to Now click until the card moves, with a delay per request and per write |
 | `tests/send_speed.py` | Times Send review and Next on the live ledger's tree and index, with a delay per request and per write; `--profile` lists the slowest functions |
 
-The content-security policy lets the page run only its own scripts and talk only to `api.github.com`. `collab.html` talks only to this site and the relay (`*.workers.dev`).
+The content-security policy lets the page run only its own scripts and talk only to `api.github.com` and to CUFLynx on this computer (`127.0.0.1`, ports 8787 to 8791). `collab.html` talks only to this site and the relay (`*.workers.dev`).
 
 ## Check
 
