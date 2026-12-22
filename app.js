@@ -763,12 +763,19 @@
   const reopened = (it) => it.status === 'open' && it.reopened
     ? el('span', { class: 'badge reopened' }, 'new version since your answer') : null;
 
+  // `loop update --ai-review WHY`: agents are still checking an open review, so Finbar should not open it yet.
+  const underAiReview = (it) => it.status === 'open' && it.ai_review
+    ? el('span', { class: 'badge ai-review' }, 'under-ai-review') : null;
+  const aiReviewWhy = (it) => it.status === 'open' && it.ai_review
+    ? el('div', { class: 'ai-why' }, `Not ready to review: ${it.ai_review.why}`) : null;
+
   function card(it, after) {
     const sent = !it.reopened && filesIn(`answers/${it.id}`).length;
     const partial = it.n_questions > 1 && it.n_answered > 0 && it.n_answered < it.n_questions;
     return el('a', { class: `card imp-${it.importance}`, href: `#/item/${it.id}`, 'data-id': it.id },
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
         ...kindChips(it),
+        underAiReview(it),
         it.blocking_now ? el('span', { class: 'badge block' }, 'blocking') : null,
         it.soon_blocking ? el('span', { class: 'badge soon' }, 'soon blocking') : null,
         it.stage ? el('span', { class: `badge stage ${it.stage}` }, it.stage === 'in-progress' ? 'in progress' : 'ready') : null,
@@ -782,6 +789,7 @@
         sent && !partial && !it.sending ? el('span', { class: 'badge ok' }, 'sent to LOOP') : null,
         el('span', { class: 'grow' }), el('span', { class: 'age' }, age(it.created))),
       el('div', { class: 'title', html: inline(it.title) }),
+      aiReviewWhy(it),
       it.sending ? sentLine(it) : null,
       el('div', { class: 'from' }, roleDot(it.from.name), it.from.name, it.holds_up ? ` · holds up: ${it.holds_up}` : '',
         after && !it.sending ? laterButton(it, after) : null));
@@ -1014,9 +1022,10 @@
     return [];
   }
 
-  // Board order within a tab: the poster (LOOP, IMPLEMENT, then high, med, low priority), then the index's order
+  // Board order within a tab: reviews under AI review last, then the poster (LOOP, IMPLEMENT, then high, med, low priority), then the index's order
   // (the item's importance, blocking, ...). The sort is stable, so the index's order holds within a role.
-  const byRole = (a, b) => H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
+  const byRole = (a, b) => !!a.ai_review - !!b.ai_review
+    || H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
   // Open items in board order, for Next.
   function boardOrder() {
     const order = SECTIONS.map(([k]) => k);
@@ -1091,7 +1100,7 @@
       const sending = !!row.id && sendingIn({ ...row, responded: it.responded || row.responded });
       state.replaceChildren(sending ? el('span', { class: 'badge sending' }, `sending: waiting on ${it.from.name}`)
         : row.blocking_now ? el('span', { class: 'badge block' }, 'blocking')
-          : it.blocking ? el('span', { class: 'badge soon' }, 'soon blocking: the agent needs it before ' + (it.holds_up || 'a later step')) : '');
+          : it.blocking && !it.ai_review ? el('span', { class: 'badge soon' }, 'soon blocking: the agent needs it before ' + (it.holds_up || 'a later step')) : '');
     };
     const head = el('header', { class: 'item-head' },
       el('div', { class: 'navrow' }, el('a', { href: backOf(row).hash, class: 'back' }, `← ${backOf(row).label}`),
@@ -1102,6 +1111,7 @@
         state,
         qs.length > 1 ? el('span', { class: 'badge' }, `${qs.length} questions`) : null,
         ...kindChips(it),
+        underAiReview(it),
         row.stage ? el('span', { class: `badge stage ${row.stage}` }, row.stage === 'in-progress' ? 'in progress' : 'ready') : null,
         (it.versions || 1) > 1 ? el('span', { class: 'badge' }, `version ${it.versions}, updated ${age(it.updated)} ago`) : null,
         reopened(it),
@@ -1110,6 +1120,7 @@
         el('span', { class: 'age' }, age(it.created))),
       el('h2', { html: inline(it.title) }),
       el('div', { class: 'from' }, roleDot(it.from.name), `From ${it.from.name}`, it.source === 'harvested' ? ' (found by the sweep)' : ''),
+      aiReviewWhy(it),
       it.holds_up ? el('div', { class: 'holds' }, `Holds up: ${it.holds_up}`) : null,
       it.links && it.links.length ? el('div', { class: 'links' }, it.links.map((u) => el('a', { href: u, target: '_blank', rel: 'noopener' }, u.replace(/^https?:\/\//, '')))) : null);
     const body = el('div', { class: 'blocks' });

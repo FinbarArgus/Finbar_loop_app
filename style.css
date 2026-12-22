@@ -359,6 +359,8 @@ li.step, .sbody, details.section, aside.callout, .stepsblock, ol.steps { min-wid
 .checklist li.done .cwhat { text-decoration: line-through; color: var(--muted); }
 .badge.stage.in-progress { background: color-mix(in srgb, var(--ask) 22%, transparent); color: var(--ask); font-weight: 600; }
 .badge.stage.ready { background: color-mix(in srgb, var(--check) 20%, transparent); color: var(--check); font-weight: 600; }
+.badge.ai-review { background: var(--ask); color: var(--bg); font-weight: 600; }
+.ai-why { color: var(--ask); font-size: 14px; }
 .scrolls { box-shadow: inset -14px 0 10px -10px rgba(0, 0, 0, .35); border-radius: 6px; }
 
 .badge.soon { background: color-mix(in srgb, var(--ask) 22%, transparent); color: var(--ask); font-weight: 600; }
