@@ -1953,7 +1953,6 @@ def run(loop_bin, graph, shots):
                 soon = (_dt.date.today() + _dt.timedelta(days=2)).isoformat()
                 page.locator('.mrow .due').first.click()
                 page.locator('.mrow .datein').fill(soon)
-                page.locator('.mrow .datein').dispatch_event('change')
                 page.wait_for_selector('.mrow .due.soon')
                 check(page, json.loads((repo / 'personal' / ents[0]['id'] / 'entry.json').read_text())['deadline'] == soon,
                       'deadline saved', failures)
