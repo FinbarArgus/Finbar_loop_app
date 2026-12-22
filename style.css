@@ -531,6 +531,7 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .bwhy { color: var(--muted); font-size: 14px; }
 .bgiven { font-size: 14px; font-weight: 600; }
 .bkept { font-size: 14px; }
+.bgiven, .bkept { overflow-wrap: anywhere; }     /* a link in the reason never widens the page */
 .bgiven.approve { color: var(--ok); } .bgiven.changes { color: var(--bad); }
 .bverdict { display: flex; gap: 8px; }
 .bverdict .choice-btn { flex: 1; text-align: center; }

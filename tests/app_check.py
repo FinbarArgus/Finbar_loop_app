@@ -2699,7 +2699,7 @@ def run(loop_bin, graph, shots):
                 (repo / f'answers/{aid}/a.json').write_text(json.dumps({'kind': 'answer', 'text': '', 'at': '2026-12-22T21:00:00Z', 'prs': [
                     {'repo': 'CA', 'pr': k, 'verdict': 'approve', 'text': ''} for k in (650, 652)]}))
                 ap.write_text(json.dumps({**json.loads(ap.read_text()), 'carried': [
-                    kept(650, '2026-12-22T21:00:00Z', 'Merges master for #649'), kept(652, '2026-12-21T21:00:00Z', 'old')]}))
+                    kept(650, '2026-12-22T21:00:00Z', 'Merges master for #649: https://github.com/physiomelinks/circulatory_autogen/actions/runs/20451234567/job/58765432109'), kept(652, '2026-12-21T21:00:00Z', 'old')]}))
                 page.reload()
                 page.wait_for_selector('.bundle .bkept')
                 said = page.locator('.bundle .bkept').all_inner_texts()
