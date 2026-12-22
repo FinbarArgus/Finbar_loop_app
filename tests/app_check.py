@@ -2537,7 +2537,8 @@ def run(loop_bin, graph, shots):
                 aid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-merge-coordination-3', '--category', 'pr',
                            '--spec', str(repo.parent / 'bundle.json'))
                 ap = repo / f'items/{aid}/item.json'
-                auto = lambda k, head: {'repo': 'CA', 'pr': k, 'verdict': 'approve', 'by': 'review-backend', 'head': head,
+                auto = lambda k, head: {'repo': 'CA', 'pr': k, 'url': f'https://github.com/org/repo/pull/{k}',
+                                        'verdict': 'approve', 'by': 'review-backend', 'head': head,
                                         'at': '2026-12-23T10:00:00+13:00', 'text': 'Built the docs; the links work'}
                 ap.write_text(json.dumps({**json.loads(ap.read_text()), 'page': 'pr-review', 'bundle': it['bundle'],
                                           'auto_verdicts': [auto(651, 'abc1234'), auto(652, 'fff1234')]}))
