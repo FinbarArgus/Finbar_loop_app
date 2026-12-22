@@ -847,6 +847,50 @@ def check_about(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_ai_review(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-1568: a review marked --ai-review says under-ai-review and why, on its card and page, and sorts last until cleared."""
+    (tmp / 'ai').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'ai', None)
+    rid = loop(loop_bin, repo, 'post', 'review', 'PR 931', '--from', 'LOOP', '--importance', 'high', '--blocking',
+               '--link', 'https://github.com/org/repo/pull/931', '--ai-review', 'the fixes are being retested').strip()
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/review')
+    page.evaluate('window.LoopApp.route()')
+    card = page.locator(f'.card[data-id="{rid}"]')
+    card.wait_for()
+    check(page, card.locator('.badge.ai-review').inner_text() == 'under-ai-review'
+          and 'the fixes are being retested' in card.inner_text() and card.locator('.badge.block').count() == 0,
+          f'AI review: the card says under-ai-review and why {card.inner_text()!r}', failures)
+    check(page, page.locator('.cards .card').last.get_attribute('data-id') == rid, 'AI review: the marked entry is last', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-ai-review-list.png')
+    card.locator('.title').click()
+    page.wait_for_selector(f'.item-head .id >> text={rid}')
+    head = page.locator('.item-head')
+    check(page, head.locator('.badge.ai-review').count() == 1 and 'the fixes are being retested' in head.inner_text()
+          and head.locator('.badge.soon').count() == 0, 'AI review: the page says it at the top', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'AI review: no sideways scroll', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-ai-review-entry.png')
+    loop(loop_bin, repo, 'update', rid, '--ai-review', '')
+    page.goto(base + '#/list/review')
+    page.reload()
+    card.wait_for()
+    try:
+        card.locator('.badge.ai-review').wait_for(state='detached', timeout=8000)
+    except Exception:
+        pass
+    check(page, card.locator('.badge.ai-review').count() == 0 and page.locator('.cards .card').first.get_attribute('data-id') == rid,
+          'AI review: cleared, the label goes and the entry is first again', failures)
+    check(page, not errors, f'AI review: no page errors {errors}', failures)
+    ctx.close()
+
+
 def png(w, h):
     """A blank w x h RGB PNG."""
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
@@ -3275,6 +3319,7 @@ def run(loop_bin, graph, shots):
                 check_send_next(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_send_at_once(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_ai_review(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
