@@ -421,6 +421,8 @@
         case 'defs': return defs(b);
         case 'callout': return callout(b, ctx);
         case 'outside_workflow': return outsideWorkflow(b);
+        case 'open-in-apps':             // openapps.js: only in the app; a shared page leaves the block out
+          return window.OpenInApps ? window.OpenInApps.block(b) : el('div', { hidden: true });
         case 'quiz': return quiz(b, ctx);
         case 'checklist': return checklist(b, ctx);
         default: return el('p', { class: 'warn' }, `Unknown block ${b.type}`);

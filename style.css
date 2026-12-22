@@ -327,6 +327,14 @@ aside.outside ul { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
 aside.outside .ostep { font-weight: 600; }
 aside.outside .md > p { margin: 0; }
 
+.openapps { border: 1px solid var(--line); border-radius: 10px; background: var(--soft); padding: 10px 14px; margin: 12px 0; overflow-wrap: anywhere; }
+.openapps h4 { margin: 0 0 8px; }
+.openapps button:disabled { opacity: .5; cursor: default; }
+.openapps .oastate { display: grid; gap: 4px; margin: 8px 0; }
+.openapps .oaapp.ok { color: var(--ok); }
+.openapps .oaapp.bad { color: var(--bad); }
+.openapps details { color: var(--muted); font-size: 14px; }
+
 .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--note); vertical-align: 1px; white-space: nowrap; }
 .pill.ok { background: color-mix(in srgb, var(--check) 18%, transparent); color: var(--check); }
 .pill.paper { background: color-mix(in srgb, var(--paper) 18%, transparent); color: var(--paper); }

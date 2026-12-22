@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -852,6 +853,94 @@ def png(w, h):
     raw = b''.join(b'\0' + b'\0' * 3 * w for _ in range(h))
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+
+CUFLYNX_PORTS = re.compile(r'http://127\.0\.0\.1:(878[789]|879[01])/')
+
+
+def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-1471: the open-in-apps block sends the page's paths to CUFLynx on this computer and shows how each window got
+    on, through a redraw; it says why it can't when CUFLynx is not running, too old or refuses; a phone never asks.
+    The five ports are answered here, so a CUFLynx running on this machine is never reached."""
+    d = tmp / 'openapps'
+    (d / 'study').mkdir(parents=True)
+    with zipfile.ZipFile(d / 'study/m.omex', 'w') as z:
+        z.writestr('manifest.xml', '<x/>')
+    repo = make_fixture(loop_bin, d, None)
+    block = {'type': 'open-in-apps', 'title': 'AXON CAP fit', 'working_dir': str(d / 'study'), 'phlynx': str(d / 'study/m.omex')}
+    (d / 'o.json').write_text(json.dumps({'title': 'Fit results', 'blocks': [block]}))
+    cid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-oxy', '--importance', 'high', '--spec', str(d / 'o.json'),
+               LOOP_TEMP_DIRS='/nonexistent').strip()
+    phone = label == 'phone'
+    ctx = browser.new_context(viewport=vp, has_touch=phone, **({'user_agent': 'Mozilla/5.0 (iPhone) Mobile/15E148'} if phone else {}))
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    server = {'health': None, 'port': 8788, 'post': (200, {'id': 'r1'}), 'cuflynx': 'waiting', 'phlynx': 'no-window', 'detail': ''}
+    calls, posted = [], []
+
+    def cuflynx(route):
+        u = urlparse(route.request.url)
+        calls.append(u.port)
+        if u.port != server['port'] or server['health'] is None:
+            return route.abort('connectionrefused')
+        status, body = 200, server['health']
+        if u.path == '/api/review' and route.request.method == 'POST':
+            posted.append(json.loads(route.request.post_data))
+            status, body = server['post']
+        elif u.path == '/api/review':
+            body = {'id': 'r1', 'cuflynx': {'state': server['cuflynx'], 'detail': ''},
+                    'phlynx': {'state': server['phlynx'], 'detail': server['detail']}}
+        route.fulfill(status=status, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(body))
+    ctx.route(CUFLYNX_PORTS, cuflynx)
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + f'#/item/{cid}')
+    page.evaluate('window.LoopApp.route()')
+    box = page.locator('.openapps')
+    box.wait_for()
+    button = box.locator('button.primary')
+    shot = lambda name: shots and box.screenshot(path=f'{shots}/{label}-openapps-{name}.png')
+    if phone:
+        page.wait_for_timeout(500)
+        check(page, button.is_disabled() and 'Only on the computer' in box.inner_text() and not calls,
+              'Open in apps: unavailable on a phone, with the reason, and nothing is asked', failures)
+        shot('phone')
+    else:
+        text = lambda t: box.locator('.oastate').get_by_text(t).wait_for(timeout=10000)
+        check(page, button.inner_text() == 'Open in PhLynx and CUFLynx' and button.is_enabled(), 'Open in apps: the button names both apps', failures)
+        button.click()
+        text('CUFLynx is not running')
+        check(page, button.is_disabled() and calls[-5:] == [8787, 8788, 8789, 8790, 8791], f'Open in apps: not running, after all five ports {calls}', failures)
+        shot('not-running')
+        again = box.get_by_role('button', name='Try again')
+        server['health'] = {'app': 'CUFLynx'}
+        again.click()
+        text('too old')
+        server.update(health={'app': 'CUFLynx', 'review': 1}, post=(422, {'detail': 'No folder /x'}))
+        again.click()
+        text('No folder /x')
+        server['post'] = (200, {'id': 'r1'})
+        posted.clear()
+        again.click()
+        text('no open window')
+        want = {k: block[k] for k in ('title', 'working_dir', 'phlynx')}
+        check(page, posted == [want], f'Open in apps: one request, with the block\'s fields {posted}', failures)
+        shot('waiting')
+        page.evaluate('window.LoopApp.route({ quiet: true })')
+        page.wait_for_timeout(300)
+        server.update(cuflynx='loaded', phlynx='failed', detail='<b>not a model</b>')
+        box.locator('[data-app=cuflynx][data-state=loaded]').wait_for(timeout=10000)
+        ph = box.locator('[data-app=phlynx][data-state=failed]')
+        check(page, '<b>not a model</b>' in ph.inner_text() and button.is_enabled(),
+              'Open in apps: each window\'s result shows after a redraw, its detail as plain text', failures)
+        n = len(calls)
+        page.wait_for_timeout(2500)
+        check(page, len(calls) == n, 'Open in apps: no more questions once both windows are finished', failures)
+        shot('done')
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Open in apps: no sideways scroll', failures)
+    check(page, not errors, f'Open in apps: no page errors {errors}', failures)
+    ctx.close()
 
 
 def check_figure_update(browser, base, loop_bin, tmp, vp, label, failures):
@@ -3127,6 +3216,7 @@ def run(loop_bin, graph, shots):
                 check_send_next(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_send_at_once(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
