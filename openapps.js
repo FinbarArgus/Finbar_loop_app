@@ -14,8 +14,9 @@
     cuflynx: 'no open window: open CUFLynx in the browser',
     phlynx: 'no open window: open PhLynx and turn on "Follow CUFLynx" in its settings',
   };
+  const ASKING = { cuflynx: 'press Load in CUFLynx', phlynx: 'answer the question in PhLynx' };
   const STATES = {
-    waiting: 'waiting for its window', asking: 'asking: answer in its window', loading: 'loading', loaded: 'loaded',
+    waiting: 'waiting for its window', loading: 'loading', loaded: 'loaded',
     refused: 'not opened: the answer in its window was no', failed: 'failed', replaced: 'replaced by a later click',
   };
   const FINAL = ['not-asked', 'loaded', 'refused', 'failed', 'replaced'];
@@ -72,9 +73,11 @@
     return runs.get(key);
   }
 
+  // Asks how the windows got on until both are finished, for a minute; the minute starts again while one is asking
+  // Finbar, however long the answer takes.
   async function poll(run, turn) {
     const set = (o) => { if (run.turn === turn) { Object.assign(run, o); run.paint(); } };
-    const end = Date.now() + POLL_FOR_MS;
+    let end = Date.now() + POLL_FOR_MS;
     let missed = 0;
     set({ busy: true, note: '', error: '' });
     while (run.turn === turn && Date.now() < end) {
@@ -83,6 +86,7 @@
         if (status !== 200) throw new Error(body.detail || `status ${status}`);
         missed = 0;
         set({ report: body });
+        if (Object.keys(APPS).some((a) => (body[a] || {}).state === 'asking')) end = Date.now() + POLL_FOR_MS;
         if (Object.keys(APPS).every((a) => FINAL.includes((body[a] || {}).state))) return set({ busy: false });
       } catch (e) {
         if (++missed >= 3) return set({ busy: false, note: 'CUFLynx stopped answering.' });
@@ -134,7 +138,9 @@
       const rows = Object.entries(APPS).map(([a, name]) => {
         const s = (run.report || {})[a];
         if (!s || s.state === 'not-asked') return null;
-        const what = s.state === 'no-window' ? NO_WINDOW[a] : STATES[s.state] || s.state;
+        const held = a === 'phlynx' && s.state === 'waiting' && (run.report.cuflynx || {}).state === 'asking';
+        const what = held ? 'waits for Load in CUFLynx' : s.state === 'no-window' ? NO_WINDOW[a]
+          : s.state === 'asking' ? ASKING[a] : STATES[s.state] || s.state;
         return el('div', { class: `oaapp ${TONE[s.state] || ''}`, 'data-app': a, 'data-state': s.state },
           el('strong', {}, name), `: ${what}${s.detail ? ` (${s.detail})` : ''}`);
       }).filter(Boolean);

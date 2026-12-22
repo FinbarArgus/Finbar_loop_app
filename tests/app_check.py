@@ -895,6 +895,7 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
     page = ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.clock.install()
     page.goto(base + f'#/item/{cid}')
     page.evaluate('window.LoopApp.route()')
     box = page.locator('.openapps')
@@ -927,6 +928,18 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
         want = {k: block[k] for k in ('title', 'working_dir', 'phlynx')}
         check(page, posted == [want], f'Open in apps: one request, with the block\'s fields {posted}', failures)
         shot('waiting')
+        server.update(cuflynx='asking', phlynx='waiting')
+        text('press Load in CUFLynx')
+        check(page, 'waits for Load in CUFLynx' in box.locator('[data-app=phlynx]').inner_text(),
+              'Open in apps: while CUFLynx asks, the page says to press Load there', failures)
+        shot('asking')
+        for _ in range(70):                                         # 70 s by the page's clock, one check a second
+            n, late = len(calls), time.time() + 3
+            page.clock.run_for(1000)
+            while len(calls) == n and time.time() < late:
+                page.wait_for_timeout(10)
+        check(page, len(calls) > n and 'Not finished' not in box.inner_text(),
+              'Open in apps: it keeps checking past a minute while CUFLynx asks', failures)
         page.evaluate('window.LoopApp.route({ quiet: true })')
         page.wait_for_timeout(300)
         server.update(cuflynx='loaded', phlynx='failed', detail='<b>not a model</b>')
