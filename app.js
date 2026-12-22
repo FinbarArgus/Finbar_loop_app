@@ -2386,7 +2386,7 @@
     }
     parts.push(el('label', {}, 'Deadline (optional)', due));
     const status = el('div', { class: 'status' });
-    const box = el('div', { class: 'newentry' }, ...parts, el('div', { class: 'row' },
+    const box = el('div', { class: 'newentry dropped' }, ...parts, el('div', { class: 'row' },
       el('button', { class: 'ghost', onclick: () => box.remove() }, 'Cancel'), el('span', { class: 'grow' }),
       el('button', { class: 'primary', onclick: async () => {
         const c = colSel && mine.collections.find((x) => x.key === colSel.value);
@@ -2395,6 +2395,7 @@
         try {
           await createEntry(kind, { title: title.value.trim(), deadline: due.value || null, ...preset,
             ...(c ? { zotero: { collection: c.key, collection_id: c.id, name: c.name } } : {}) }, files);
+          box.remove();
           redraw();
         } catch (err) { status.textContent = `Not saved: ${err.message}`; }
       } }, 'Save')), status);
@@ -2419,7 +2420,7 @@
       studentForm(redraw));
       (who === 'all' ? mine.people : [who]).forEach((p) => {
         const mineP = byPrio(open.filter((e) => e.student === p));
-        const card = el('section', { class: 'mgroup' }, el('h3', {}, p, el('span', { class: 'n' }, ` ${mineP.length}`)));
+        const card = el('section', { class: 'mgroup', 'data-card': `${tab}:${p}` }, el('h3', {}, p, el('span', { class: 'n' }, ` ${mineP.length}`)));
         card.append(dropZone(`Drop files to review for ${p}`, (files) => card.insertBefore(newEntryForm('student', files, { student: p }, redraw), card.children[2] || null)),
           linkForm('student', { student: p }, redraw, `+ Add a link for ${p} (Overleaf, …)`));
         mineP.forEach((e) => card.append(entryRow(e, redraw)));
@@ -2453,7 +2454,7 @@
       if (tab === 'read') body.append(newCollectionForm(null, null));
       PRIOS.forEach(([p, label]) => {
         const list = byPrio(open.filter((e) => (e.priority || 'med') === p));
-        const card = el('section', { class: `mgroup prio-${p}` }, el('h3', {}, label, el('span', { class: 'n' }, ` ${list.length}`)));
+        const card = el('section', { class: `mgroup prio-${p}`, 'data-card': `${tab}:${p}` }, el('h3', {}, label, el('span', { class: 'n' }, ` ${list.length}`)));
         if (tab === 'read') card.append(dropZone(`Drop papers (PDF) here: ${label.toLowerCase()} priority`, (files) => card.insertBefore(newEntryForm('read', files, { priority: p }, redraw), card.children[2] || null), '.pdf,application/pdf'));
         if (tab === 'other') card.append(dropZone(`Drop files here: ${label.toLowerCase()} priority`, (files) => card.insertBefore(newEntryForm('other', files, { priority: p }, redraw), card.children[2] || null)));
         list.forEach((e) => card.append(entryRow(e, redraw, tab === 'student' ? el('span', { class: 'badge' }, e.student) : null)));
@@ -2466,6 +2467,11 @@
     const deleting = gone.length ? el('section', { class: 'mdeleting' }, el('h3', {}, 'Deleting'), ...gone.map(({ e, why }) =>
       el('div', { class: 'mrow' }, el('div', { class: 'mmain' }, el('div', { class: 'mtitle' }, e.title || (e.files || [])[0] || 'note'),
         el('div', { class: 'status' }, why ? `Waiting: ${why}` : 'Deleted within about a minute (by the scheduled script)…'))))) : null;
+    // The open forms of dropped files move to the new page: only they hold the files.
+    main().querySelectorAll('.mgroup > .newentry.dropped').forEach((box) => {
+      const card = [...body.children].find((c) => c.dataset.card === box.parentElement.dataset.card);
+      if (card) card.insertBefore(box, card.children[2] || null);
+    });
     main().replaceChildren(tabs, ...(deleting ? [deleting] : []), body, hist);
     drawSide().catch(() => {});
     const watched = () => [...tree.sha].filter(([x]) => x.startsWith('personal/') || x.startsWith('delete_requests/')).join();

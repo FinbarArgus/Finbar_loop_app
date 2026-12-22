@@ -70,7 +70,9 @@ def make_fixture(loop_bin, tmp, graph):
     quiz = {'type': 'quiz', 'questions': [
         {'q': f'Question {k}?', 'show': show, 'options': [f'opt {c}{k}' for c in 'abcd'], 'correct': k,
          'why': f'reason {k}', 'ref': f'a.py:{k + 3}'} for k in range(4)]}
-    blocks = []
+    blocks = [{'type': 'outside_workflow', 'steps': [
+        {'step': 'Convolves the spikes', 'file': 'scripts/convolve.py:40', 'check': '`test_convolve.py`'},
+        {'step': 'Picks the fit window', 'file': 'scripts/window.py', 'check': 'nothing'}]}]
     if graph:
         (tmp / 'graph.json').write_text(Path(graph).read_text())
         blocks.append({'type': 'provenance', 'graph': 'graph.json'})
@@ -1551,6 +1553,12 @@ def run(loop_bin, graph, shots):
                     check(page, page.locator('.prov:not(.diagram) .pbox').count() == 3, 'provenance steps', failures)
                     check(page, page.locator('.prov:not(.diagram) .pbox.set_by_hand').count() == 1, 'set-by-hand box marked', failures)
                 check(page, page.locator('.pmeta code').count() >= 1, 'provenance names output/commit', failures)
+                red = page.locator('.blocks > :first-child')
+                check(page, red.evaluate("(n) => n.matches('aside.outside:not(.none)') && !n.closest('details')")
+                      and red.locator('li').count() == 2 and 'scripts/window.py' in red.inner_text(),
+                      'the outside-workflow block opens the page, with every step shown', failures)
+                check(page, red.evaluate("(n) => { const [r, g, b] = getComputedStyle(n).borderTopColor.match(/\\d+/g).map(Number); return r > g + 50 && r > b + 50; }"),
+                      'the outside-workflow block is red', failures)
                 chk = page.locator('.stepsblock').first
                 text = chk.inner_text().lower()                     # labels are drawn in capitals
                 check(page, 'you should see' in text and 'done' in chk.locator('.stick').inner_text().lower()
@@ -1945,7 +1953,6 @@ def run(loop_bin, graph, shots):
                 soon = (_dt.date.today() + _dt.timedelta(days=2)).isoformat()
                 page.locator('.mrow .due').first.click()
                 page.locator('.mrow .datein').fill(soon)
-                page.locator('.mrow .datein').dispatch_event('change')
                 page.wait_for_selector('.mrow .due.soon')
                 check(page, json.loads((repo / 'personal' / ents[0]['id'] / 'entry.json').read_text())['deadline'] == soon,
                       'deadline saved', failures)
@@ -1984,7 +1991,12 @@ def run(loop_bin, graph, shots):
                 lk = [json.loads(f.read_text()) for f in (repo / 'personal').glob('student-*/entry.json')]
                 check(page, lk and lk[0]['student'] == 'Ben' and lk[0]['link'].endswith('/thesis'), 'Students: a link for Ben', failures)
                 page.locator('.mgroup input[type=file]').set_input_files(str(tmp_l / 'fig.png'))
-                page.locator('.mgroup > .newentry button.primary').click()
+                # Finbar leaves the app and comes back later: the file he dropped is still there to save
+                page.evaluate('''() => { const now = Date.now; Date.now = () => now() + 60_000;
+                    document.dispatchEvent(new Event('visibilitychange')); Date.now = now; }''')
+                page.wait_for_timeout(1500)
+                check(page, page.locator('.mgroup > .newentry').count() == 1, 'Students: a dropped file survives coming back to the app', failures)
+                page.locator('.mgroup > .newentry button.primary').click(timeout=5000)
                 page.locator('.mrow').nth(1).wait_for()
                 st = [json.loads(f.read_text()) for f in sorted((repo / 'personal').glob('student-*/entry.json'))]
                 st = [x for x in st if x.get('files')]
@@ -2529,7 +2541,8 @@ def run(loop_bin, graph, shots):
                 aid = loop(loop_bin, repo, 'post', 'review', '--from', 'HIGH-merge-coordination-3', '--category', 'pr',
                            '--spec', str(repo.parent / 'bundle.json'))
                 ap = repo / f'items/{aid}/item.json'
-                auto = lambda k, head: {'repo': 'CA', 'pr': k, 'verdict': 'approve', 'by': 'review-backend', 'head': head,
+                auto = lambda k, head: {'repo': 'CA', 'pr': k, 'url': f'https://github.com/org/repo/pull/{k}',
+                                        'verdict': 'approve', 'by': 'review-backend', 'head': head,
                                         'at': '2026-12-23T10:00:00+13:00', 'text': 'Built the docs; the links work'}
                 ap.write_text(json.dumps({**json.loads(ap.read_text()), 'page': 'pr-review', 'bundle': it['bundle'],
                                           'auto_verdicts': [auto(651, 'abc1234'), auto(652, 'fff1234')]}))

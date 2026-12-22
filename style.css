@@ -319,6 +319,14 @@ aside.callout.paper { border-left-color: var(--paper); } aside.callout.paper .cl
 aside.callout.ask { border-left-color: var(--ask); } aside.callout.ask .clabel { color: var(--ask); }
 aside.callout.warn { border-left-color: var(--warnc); } aside.callout.warn .clabel { color: var(--warnc); }
 
+aside.outside { --edge: var(--warnc); border: 2px solid var(--edge); border-left-width: 8px; border-radius: 10px; padding: 10px 14px;
+  background: color-mix(in srgb, var(--edge) 12%, var(--bg)); overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+aside.outside.none { --edge: var(--check); }
+aside.outside h3 { margin: 0 0 6px; color: var(--edge); }
+aside.outside ul { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+aside.outside .ostep { font-weight: 600; }
+aside.outside .md > p { margin: 0; }
+
 .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--note); vertical-align: 1px; white-space: nowrap; }
 .pill.ok { background: color-mix(in srgb, var(--check) 18%, transparent); color: var(--check); }
 .pill.paper { background: color-mix(in srgb, var(--paper) 18%, transparent); color: var(--paper); }

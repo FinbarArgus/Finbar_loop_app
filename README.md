@@ -31,7 +31,7 @@ This repository holds code only. The items, figures and answers are in the priva
 
 | File | Purpose |
 |---|---|
-| `render.js` | Block templates (`text`, `figure`, `file`, `provenance`, `quiz`, `checklist`) |
+| `render.js` | Block templates (`text`, `figure`, `file`, `provenance`, `outside_workflow`, `quiz`, `checklist`) |
 | `app.js` | GitHub client, board, item view, answer and detail boxes |
 | `collab.html`, `collab.js` | A collab entry's shared page: decrypts `collab/<page>/page.bin` with the key in the link's #fragment, renders it with each section's thread (people's messages and Finbar's replies), and sends recipients' entries to the feedback relay (the loop repo's README, "Collab entries") |
 | `collab/` | The shared pages, written by `loop collab-sync`: ciphertext and an open/closed flag only |

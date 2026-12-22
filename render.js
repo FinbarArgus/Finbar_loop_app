@@ -393,6 +393,18 @@
     return box;
   }
 
+  // Opens a page about a model, simulation or calibration: the steps that tested CUFLynx code did not run (red), or
+  // `none`, saying what ran them all (green). Never collapsed.
+  function outsideWorkflow(b) {
+    const field = (label, v) => el('div', { class: 'ofield' }, el('span', { class: 'slabel' }, label), ' ', el('span', { html: inline(v) }));
+    return el('aside', { class: `outside${b.none ? ' none' : ''}` },
+      el('h3', {}, 'Outside the tested CUFLynx workflow'),
+      b.none ? el('div', { class: 'md', html: md(`**None.** ${b.none}`) })
+        : el('ul', {}, (b.steps || []).map((s) => el('li', {}, el('div', { class: 'ostep', html: inline(s.step) }),
+          el('div', { class: 'ofield' }, el('span', { class: 'slabel' }, 'Done by'), ' ', el('code', {}, s.file)),
+          field('Checked by', s.check)))));
+  }
+
   const LoopRender = {
     esc, el, md, inline,
     setMacros(m) { MACROS = m && typeof m === 'object' ? m : {}; },
@@ -408,6 +420,7 @@
         case 'steps': return steps(b, ctx);
         case 'defs': return defs(b);
         case 'callout': return callout(b, ctx);
+        case 'outside_workflow': return outsideWorkflow(b);
         case 'quiz': return quiz(b, ctx);
         case 'checklist': return checklist(b, ctx);
         default: return el('p', { class: 'warn' }, `Unknown block ${b.type}`);
