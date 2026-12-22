@@ -70,7 +70,9 @@ def make_fixture(loop_bin, tmp, graph):
     quiz = {'type': 'quiz', 'questions': [
         {'q': f'Question {k}?', 'show': show, 'options': [f'opt {c}{k}' for c in 'abcd'], 'correct': k,
          'why': f'reason {k}', 'ref': f'a.py:{k + 3}'} for k in range(4)]}
-    blocks = []
+    blocks = [{'type': 'outside_workflow', 'steps': [
+        {'step': 'Convolves the spikes', 'file': 'scripts/convolve.py:40', 'check': '`test_convolve.py`'},
+        {'step': 'Picks the fit window', 'file': 'scripts/window.py', 'check': 'nothing'}]}]
     if graph:
         (tmp / 'graph.json').write_text(Path(graph).read_text())
         blocks.append({'type': 'provenance', 'graph': 'graph.json'})
@@ -1551,6 +1553,12 @@ def run(loop_bin, graph, shots):
                     check(page, page.locator('.prov:not(.diagram) .pbox').count() == 3, 'provenance steps', failures)
                     check(page, page.locator('.prov:not(.diagram) .pbox.set_by_hand').count() == 1, 'set-by-hand box marked', failures)
                 check(page, page.locator('.pmeta code').count() >= 1, 'provenance names output/commit', failures)
+                red = page.locator('.blocks > :first-child')
+                check(page, red.evaluate("(n) => n.matches('aside.outside:not(.none)') && !n.closest('details')")
+                      and red.locator('li').count() == 2 and 'scripts/window.py' in red.inner_text(),
+                      'the outside-workflow block opens the page, with every step shown', failures)
+                check(page, red.evaluate("(n) => { const [r, g, b] = getComputedStyle(n).borderTopColor.match(/\\d+/g).map(Number); return r > g + 50 && r > b + 50; }"),
+                      'the outside-workflow block is red', failures)
                 chk = page.locator('.stepsblock').first
                 text = chk.inner_text().lower()                     # labels are drawn in capitals
                 check(page, 'you should see' in text and 'done' in chk.locator('.stick').inner_text().lower()
