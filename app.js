@@ -869,7 +869,7 @@
       href: `#/list/${k}`, class: k === tab ? 'on' : '',
     }, label, el('span', { class: 'n' }, String(groups[k].length)),
     nblockIn(groups, k) ? el('span', { class: 'nb', title: 'blocking' }, String(nblockIn(groups, k))) : null)),
-    issuesTab(tab));
+    issuesTab(tab), researchTab(tab));
   }
 
   // A tab's Now / Sending / Later row. Later shows how many of its items block, so nothing blocking is set aside
@@ -902,7 +902,7 @@
     const here = { now: groups, later: laterGroups, sending: sendingGroups }[half];
     if (!local) {
       await useTree();
-      [lastWaiting] = await Promise.all([permissionWaiting().catch(() => null), loadIssues()]);
+      [lastWaiting] = await Promise.all([permissionWaiting().catch(() => null), loadIssues(), loadResearch()]);
     }
     const waiting = lastWaiting;
     const label = SECTIONS.find(([k]) => k === tab)[1];
@@ -1044,7 +1044,7 @@
   // Where an item page's back links go: the last view shown that is not an item (a board tab, Permission, Status, Manual,
   // the Tree), set by route() and showList(). An item opened straight from a link goes back to its own board tab.
   let backTo = null;
-  const VIEW_NAMES = { permission: 'Permission', issues: 'Issues', status: 'Status', manual: 'Manual', tree: 'Tree' };
+  const VIEW_NAMES = { permission: 'Permission', issues: 'Issues', research: 'Research', status: 'Status', manual: 'Manual', tree: 'Tree' };
   function backOf(row) {
     if (backTo) return backTo;
     const tab = SECTIONS.find(([k]) => k === sectionOf(row));
@@ -1079,9 +1079,31 @@
       el('div', { class: 'about-h' }, qs.length > 1 ? 'Questions about this entry' : 'A question about this entry'), ...qs.map(entryLink)) : null;
   };
 
+  // Long content: a contents list of its top-level sections, with open all / close all. Returns the sections.
+  function contentsList(body) {
+    const secs = [...body.querySelectorAll(':scope > details.section')];
+    if (secs.length >= 3) {
+      secs.forEach((d, k) => { if (!d.id) d.id = `s${k + 1}`; });
+      const toggle = el('button', { class: 'link', onclick: () => {
+        const open = !secs.every((d) => d.open);
+        secs.forEach((d) => { d.open = open; });
+        toggle.textContent = open ? 'Close all' : 'Open all';
+      } }, secs.every((d) => d.open) ? 'Close all' : 'Open all');
+      body.prepend(el('nav', { class: 'toc' },
+        el('div', { class: 'row' }, el('b', {}, `Contents · ${secs.length} sections`), toggle),
+        el('ol', {}, secs.map((d) => el('li', {}, el('a', { href: '#', onclick: (e) => {
+          e.preventDefault();
+          d.open = true;
+          d.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, html: d.querySelector('.stitle').innerHTML }))))));
+    }
+    return secs;
+  }
+
   async function showItem(id) {
     const seq = drawSeq;
     const [it] = await Promise.all([getJSON(`items/${id}/item.json`), refreshIndex()]);
+    if ((it.topics || []).length && !researchDoc) await loadResearch();
     if (seq !== drawSeq) return;           // a later route drew the page while this one waited: it would paint over it
     window.LoopRender.setMacros(it.macros);
     const st = store(id);
@@ -1107,6 +1129,7 @@
         el('span', { class: 'grow' }), pos ? el('span', { class: 'pos' }, `${pos} of ${total}`) : null,
         nextLink(id, 'Next')),
       aboutBox(it),
+      topicsBox(it),
       el('div', { class: 'top' }, el('span', { class: 'id' }, it.id), el('span', { class: 'imp' }, it.importance),
         state,
         qs.length > 1 ? el('span', { class: 'badge' }, `${qs.length} questions`) : null,
@@ -1129,23 +1152,7 @@
       body.append(el('p', { class: 'empty no-content' }, hasPR(it)
         ? 'No content posted for this PR entry yet: review the PRs below, or ask for detail.' : 'No content posted.'));
     }
-    // Long content: a contents list of its sections, with open all / close all.
-    const secs = [...body.querySelectorAll(':scope > details.section')];
-    if (secs.length >= 3) {
-      secs.forEach((d, k) => { if (!d.id) d.id = `s${k + 1}`; });
-      const toggle = el('button', { class: 'link', onclick: () => {
-        const open = !secs.every((d) => d.open);
-        secs.forEach((d) => { d.open = open; });
-        toggle.textContent = open ? 'Close all' : 'Open all';
-      } }, secs.every((d) => d.open) ? 'Close all' : 'Open all');
-      body.prepend(el('nav', { class: 'toc' },
-        el('div', { class: 'row' }, el('b', {}, `Contents · ${secs.length} sections`), toggle),
-        el('ol', {}, secs.map((d) => el('li', {}, el('a', { href: '#', onclick: (e) => {
-          e.preventDefault();
-          d.open = true;
-          d.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, html: d.querySelector('.stitle').innerHTML }))))));
-    }
+    const secs = contentsList(body);
     // Content entries: a comment box under each top-level section, kept in the item's store until Send review,
     // which sends them as the answer's `sections`. What he sent before shows above each box (drawAnswers).
     if (it.kind === 'review' && it.category === 'content') {
@@ -1715,6 +1722,86 @@
     return { st, items, guards, dialogs, n: items.length + guards.length + dialogs.length };
   }
 
+  // ------------------------------------------------------------ Research tab
+  // One page per topic, holding the research done on it (research/<topic>/page.json, written with `loop research`), to
+  // read at any time. state/research.json lists them, with the entries posted on the topic and not yet merged in.
+  let researchDoc = null;
+  async function loadResearch() {
+    if (!tree.paths.has('state/research.json')) { researchDoc = null; return; }
+    researchDoc = await getJSON('state/research.json').catch(() => researchDoc);
+  }
+  const researchPages = () => (researchDoc && researchDoc.pages) || [];
+  function researchTab(tab) {
+    if (!researchPages().length && tab !== 'research') return null;
+    return el('a', { href: '#/research', class: 'tresearch' + (tab === 'research' ? ' on' : '') }, 'Research',
+      el('span', { class: 'n' }, String(researchPages().length)));
+  }
+  // An entry's research pages, linked at its top.
+  const topicsBox = (it) => (it.topics || []).length ? el('div', { class: 'about-box topics' },
+    el('div', { class: 'about-h' }, it.topics.length > 1 ? 'Research pages' : 'Research page'),
+    ...it.topics.map((t) => el('a', { href: `#/research/${t}`, class: 'aboutlink' },
+      (researchPages().find((r) => r.topic === t) || { title: t }).title))) : null;
+  const researchPoll = (hash, draw) => setPoll(async () => {
+    const before = tree.root;
+    await loadTree();
+    if (tree.root !== before && location.hash === hash) await draw();
+  }, 60_000);
+
+  async function showResearch() {
+    const seq = drawSeq;
+    await Promise.all([useTree(), refreshIndex()]);
+    await Promise.all([loadIssues(), loadResearch()]);
+    if (seq !== drawSeq) return;
+    const cards = researchPages().map((r) => el('a', { class: 'card research', href: `#/research/${r.topic}`, 'data-topic': r.topic },
+      el('div', { class: 'rtitle', html: inline(r.title) }),
+      r.summary ? el('div', { class: 'rsum', html: inline(r.summary) }) : null,
+      el('div', { class: 'who' }, [`updated ${age(r.updated)} ago`, `${Math.max(1, Math.round(r.words / 200))} min read`,
+        `${r.merged.length} ${r.merged.length === 1 ? 'entry' : 'entries'}`,
+        r.unmerged.length ? `${r.unmerged.length} not merged in yet` : null].filter(Boolean).join(' · '))));
+    main().replaceChildren(boardTabs('research', boardGroups(), lastWaiting ? lastWaiting.n : 0),
+      el('div', { class: 'cards' }, cards.length ? cards : el('p', { class: 'empty' }, 'No research pages yet: a session starts one with loop research add.')));
+    researchPoll('#/research', showResearch);
+  }
+
+  // A page that has not changed is left as it is, so a refresh never closes the sections being read.
+  async function showResearchPage(topic) {
+    const seq = drawSeq;
+    const hash = `#/research/${topic}`;
+    const path = `research/${topic}/page.json`;
+    await Promise.all([useTree(), refreshIndex()]);
+    await loadResearch();
+    const pg = tree.paths.has(path) ? await getJSON(path) : null;
+    if (seq !== drawSeq) return;
+    const back = () => el('a', { href: '#/research', class: 'back' }, '← Research');
+    if (!pg) { main().replaceChildren(back(), el('p', { class: 'empty' }, `No research page called ${topic}.`)); return; }
+    const row = researchPages().find((r) => r.topic === topic) || { merged: [], unmerged: [] };
+    const sig = JSON.stringify([topic, pg.version, row.merged, row.unmerged]);
+    const shown = main().querySelector(':scope > .research-page');
+    if (!shown || shown.dataset.sig !== sig) {
+      const titleOf = (d) => d.querySelector('summary .stitle').textContent;
+      const open = new Map(shown && shown.dataset.topic === topic      // section title -> open, as he left them
+        ? [...shown.querySelectorAll('details.section')].map((d) => [titleOf(d), d.open]) : []);
+      const body = el('div', { class: 'blocks' });
+      window.LoopRender.setMacros(pg.macros);
+      window.LoopRender.blocks(body, pg.blocks, { store: store(`research-${topic}`), fileUrl: (n) => fileUrl(`research/${topic}/${n}`) });
+      body.querySelectorAll('details.section').forEach((d) => { if (open.has(titleOf(d))) d.open = open.get(titleOf(d)); });
+      contentsList(body);
+      if (!pg.blocks.length) body.append(el('p', { class: 'empty' }, 'Nothing written on this page yet.'));
+      const list = (cls, title, ids) => ids.length ? el('section', { class: `about-box ${cls}` }, el('div', { class: 'about-h' }, title), ...ids.map(entryLink)) : null;
+      main().replaceChildren(el('div', { class: 'research-page', 'data-sig': sig, 'data-topic': topic },
+        el('header', { class: 'item-head' }, el('div', { class: 'navrow' }, back()),
+          el('h2', { html: inline(pg.title) }),
+          pg.summary ? el('p', { class: 'rsum', html: inline(pg.summary) }) : '',
+          el('div', { class: 'from' }, `Version ${pg.version}, updated ${age(pg.updated)} ago by ${pg.by}`)),
+        list('unmerged', 'Posted on this topic, not merged in yet', row.unmerged) || '',
+        body,
+        list('merged', 'Made from these entries', row.merged) || '',
+        el('div', { class: 'navrow footnav' }, back())));
+      requestAnimationFrame(() => window.LoopRender.fitWide(main()));
+    }
+    researchPoll(hash, () => showResearchPage(topic));
+  }
+
   // ------------------------------------------------------------ Issues tab
   // GitHub issues of the repos the triage owl watches (state/issues.json, written by `loop issues sync`): each triaged as
   // next release, later or a version, with easy and needs-review flags. Needs-review issues count red, like blocking
@@ -1759,7 +1846,7 @@
   };
   async function showIssues(filter) {
     await Promise.all([useTree(), refreshIndex()]);
-    await loadIssues();
+    await Promise.all([loadIssues(), loadResearch()]);
     const rows = (issuesDoc && issuesDoc.issues) || [];
     for (const r of rows) if (issueSent.has(r.key) && !issuePending(r)) issueSent.delete(r.key);
     saveSent();
@@ -1840,7 +1927,7 @@
 
   async function showPermission() {
     await Promise.all([useTree(), refreshIndex()]);
-    await loadIssues();
+    await Promise.all([loadIssues(), loadResearch()]);
     const { st, items, guards, dialogs } = await permissionWaiting();
     const itemCard = (it) => el('section', { class: 'status-card permwait', 'data-item': it.id },
       el('div', { class: 'arow' }, el('span', { class: 'badge perm' }, 'prompt'), roleDot(it.from.name), el('b', {}, it.from.name),
@@ -3139,6 +3226,7 @@
 
   function barContext() {
     const h = location.hash.replace(/^#\/?/, '').split('/');
+    if (h[0] === 'research' && h[1]) return LoopMsgBar.contextOf(location.hash, barBoard, { id: h[1] });
     const id = h[0] === 'item' ? h[1] : ['', 'list'].includes(h[0]) ? barSelected : null;
     const row = id ? index.items.find((x) => x.id === id) : null;
     return LoopMsgBar.contextOf(location.hash, barBoard, id ? { id, title: row && row.title, section: row && row.section } : null);
@@ -3283,6 +3371,7 @@
       else if (h[0] === 'tasks') await showTasks();
       else if (h[0] === 'permission') await showPermission();
       else if (h[0] === 'issues') await showIssues(h[1]);
+      else if (h[0] === 'research') await (h[1] ? showResearchPage(h[1]) : showResearch());
       else if (h[0] === 'manual') await showMine(h[1]);
       else if (h[0] === 'tree') await showTree();
       else if (h[0] === 'settings') showSettings();
