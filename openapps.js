@@ -60,11 +60,15 @@
       } catch (e) { /* nothing there */ }
       ms = 2000;
     }
-    if ((await permission()) === 'denied') {
+    const allowed = await permission();
+    if (allowed === 'denied') {
       return { error: 'The browser blocks this page from reaching apps on this computer. Allow it in the site settings (the icon left of the address).' };
     }
-    return { error: old ? 'The CUFLynx that is running is too old to open studies from here. Update it.'
-      : `CUFLynx is not running on this computer (ports ${PORTS[0]} to ${PORTS[PORTS.length - 1]}).` };
+    if (old) return { error: 'The CUFLynx that is running is too old to open studies from here. Update it.' };
+    const ports = `(ports ${PORTS[0]} to ${PORTS[PORTS.length - 1]})`;
+    return { error: allowed === 'prompt'         // the browser's question was closed without an answer
+      ? `CUFLynx is not running on this computer ${ports}, or the browser was not allowed to reach it: press Try again and choose Allow.`
+      : `CUFLynx is not running on this computer ${ports}.` };
   }
 
   // One state per block content, outside the page's elements: the app redraws a page while a request is under way.
