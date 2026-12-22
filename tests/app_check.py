@@ -875,12 +875,13 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
     ctx = browser.new_context(viewport=vp, has_touch=phone, **({'user_agent': 'Mozilla/5.0 (iPhone) Mobile/15E148'} if phone else {}))
     ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
     ctx.route('https://api.github.com/**', fake_github(repo))
-    server = {'health': None, 'port': 8788, 'post': (200, {'id': 'r1'}), 'cuflynx': 'waiting', 'phlynx': 'no-window', 'detail': ''}
+    server = {'health': None, 'port': 8788, 'post': (200, {'id': 'r1'}), 'cuflynx': 'waiting', 'phlynx': 'no-window', 'detail': '', 'question': {}}
     calls, posted = [], []
 
     def cuflynx(route):
         u = urlparse(route.request.url)
         calls.append(u.port)
+        time.sleep(server['question'].get(u.port, 0))               # the browser's question is open this long
         if u.port != server['port'] or server['health'] is None:
             return route.abort('connectionrefused')
         status, body = 200, server['health']
@@ -914,6 +915,16 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
         chrome_says('prompt')
         button.click()
         text('choose Allow')
+        n, server['question'] = len(calls), {8788: 0.8}
+        box.get_by_role('button', name='Try again').click()
+        text('Looking for CUFLynx')
+        text('choose Allow')
+        check(page, calls[n:] == [8787, 8788], f'Open in apps: no more ports once the question is closed {calls[n:]}', failures)
+        server.update(health={'app': 'CUFLynx'}, question={8788: 2.5})
+        box.get_by_role('button', name='Try again').click()
+        text('too old')
+        check(page, True, 'Open in apps: a question on a later port can be answered after more than 2 s', failures)
+        server.update(health=None, question={})
         chrome_says('granted')
         box.get_by_role('button', name='Try again').click()
         text(re.compile(r'CUFLynx is not running on this computer \(ports 8787 to 8791\)\.'))
@@ -974,6 +985,9 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
         server['detail'] = 'x' * 3000
         box.locator('[data-app=phlynx]', has_text='xxx').wait_for(timeout=10000)
         check(page, len(box.locator('[data-app=phlynx]').inner_text()) < 340, 'Open in apps: a long server text is cut', failures)
+        server.update(phlynx='y' * 3000, detail='')
+        box.locator('[data-app=phlynx]', has_text='yyy').wait_for(timeout=10000)
+        check(page, len(box.locator('[data-app=phlynx]').inner_text()) < 340, 'Open in apps: a long unknown state is cut', failures)
         server.update(cuflynx='loaded', phlynx='failed', detail='<b>not a model</b>')
         box.locator('[data-app=cuflynx][data-state=loaded]').wait_for(timeout=10000)
         ph = box.locator('[data-app=phlynx][data-state=failed]')
