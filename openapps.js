@@ -7,6 +7,7 @@
   const { el } = window.LoopRender;
 
   const PORTS = [8787, 8788, 8789, 8790, 8791];   // also in index.html's connect-src
+  const REFUSED_MS = 500;                         // a port with nothing on it refuses sooner than this
   const POLL_MS = 1000;
   const POLL_FOR_MS = 60000;
   const APPS = { cuflynx: 'CUFLynx', phlynx: 'PhLynx' };
@@ -46,19 +47,22 @@
     } finally { clearTimeout(t); }
   }
 
-  // The first CUFLynx that takes review requests: {base}, or {error}. A closed port refuses at once; the long wait on
-  // the first call leaves time to answer the browser's permission question.
+  // The first CUFLynx that takes review requests: {base}, or {error}. A port with nothing on it refuses at once, without
+  // a question. One with a server raises the browser's permission question: the long wait leaves time to answer it, and
+  // once it is closed without an answer no other port is tried, since each would ask again.
   async function findServer() {
     let old = false;
-    let ms = (await permission()) === 'prompt' ? 60000 : 2000;
     for (const port of PORTS) {
+      const asks = (await permission()) === 'prompt';
+      const start = performance.now();
       const base = `http://127.0.0.1:${port}`;
       try {
-        const { body } = await call(`${base}/api/health`, {}, ms);
+        const { body } = await call(`${base}/api/health`, {}, asks ? 60000 : 2000);
         if (body.app === 'CUFLynx' && body.review === 1) return { base };
         if (body.app === 'CUFLynx') old = true;
-      } catch (e) { /* nothing there */ }
-      ms = 2000;
+      } catch (e) {                              // nothing there, or the question was closed
+        if (asks && performance.now() - start > REFUSED_MS && (await permission()) === 'prompt') break;
+      }
     }
     const allowed = await permission();
     if (allowed === 'denied') {
@@ -161,7 +165,7 @@
         const s = (run.report || {})[a];
         if (!s || s.state === 'not-asked') return null;
         if (s.state === 'waiting' && s.detail) return line(a, name, s, short(s.detail));
-        const what = s.state === 'no-window' ? NO_WINDOW[a] : s.state === 'asking' ? ASKING[a] : STATES[s.state] || s.state;
+        const what = s.state === 'no-window' ? NO_WINDOW[a] : s.state === 'asking' ? ASKING[a] : STATES[s.state] || short(s.state);
         return line(a, name, s, `${what}${s.detail ? ` (${short(s.detail)})` : ''}`);
       }).filter(Boolean);
       out.replaceChildren(...(onPhone ? [el('div', {}, 'Only on the computer where PhLynx and CUFLynx are open.')] : [
