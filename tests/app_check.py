@@ -1991,7 +1991,12 @@ def run(loop_bin, graph, shots):
                 lk = [json.loads(f.read_text()) for f in (repo / 'personal').glob('student-*/entry.json')]
                 check(page, lk and lk[0]['student'] == 'Ben' and lk[0]['link'].endswith('/thesis'), 'Students: a link for Ben', failures)
                 page.locator('.mgroup input[type=file]').set_input_files(str(tmp_l / 'fig.png'))
-                page.locator('.mgroup > .newentry button.primary').click()
+                # Finbar leaves the app and comes back later: the file he dropped is still there to save
+                page.evaluate('''() => { const now = Date.now; Date.now = () => now() + 60_000;
+                    document.dispatchEvent(new Event('visibilitychange')); Date.now = now; }''')
+                page.wait_for_timeout(1500)
+                check(page, page.locator('.mgroup > .newentry').count() == 1, 'Students: a dropped file survives coming back to the app', failures)
+                page.locator('.mgroup > .newentry button.primary').click(timeout=5000)
                 page.locator('.mrow').nth(1).wait_for()
                 st = [json.loads(f.read_text()) for f in sorted((repo / 'personal').glob('student-*/entry.json'))]
                 st = [x for x in st if x.get('files')]
