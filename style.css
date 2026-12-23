@@ -38,7 +38,7 @@ code { background: var(--code); padding: 0 .25em; border-radius: 4px; font-size:
 /* A long word (a file path) breaks rather than widen the page; in a grid, columns or a card it must also let its box shrink */
 main { max-width: 860px; margin: 0 auto; padding: 12px 16px 80px; overflow-wrap: break-word; }
 .question, .choices, .choice-btn, .opts, .ctext, .bundle, .bpr, .cards, .about-box, ol.steps, details.section > summary,
-.mine, .newentry, .newentry label {
+.mine, .newentry, .newentry label, .pextras {
   grid-template-columns: minmax(0, 1fr); }   /* a long word never makes the column wider than the screen */
 .stitle, .ssum, .toc a, .defs dt, .defs dd, .card .title, .card .rtitle, .about-box a { overflow-wrap: anywhere; }
 
