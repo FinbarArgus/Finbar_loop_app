@@ -449,18 +449,28 @@
     return (msgs || []).map((m) => el('div', { class: `tmsg${m.finbar ? ' finbar' : ''}` },
       el('div', { class: 'who' }, `${m.name} · ${when(m.at)}`), el('div', { class: 'ttext', html: inline(m.text) })));
   };
-  // Inline maths wider than its text gets a sideways scroll instead of running off the screen. Run after a
-  // render and whenever a section opens (closed sections have no width to measure).
+  // Inline maths wider than its text gets a sideways scroll instead of running off the screen, and loses it when it
+  // fits again. Run after a render, and whenever a section opens (a closed one has no width to measure), a font has
+  // loaded or the window changes size.
   LoopRender.fitWide = function (root) {
     (root || document).querySelectorAll('.mathscroll, .katex-display').forEach((m) => {
       m.classList.toggle('scrolls', m.scrollWidth > m.clientWidth + 2);
     });
-    (root || document).querySelectorAll('.md .katex:not(.wide), .item-head h2 .katex:not(.wide)').forEach((k) => {
+    (root || document).querySelectorAll('.md .katex, .defs .katex, .item-head h2 .katex').forEach((k) => {
       if (k.closest('.katex-display')) return;
-      const box = k.parentElement;
-      if (box && box.clientWidth && k.getBoundingClientRect().width > box.clientWidth + 1) k.classList.add('wide');
+      const left = k.scrollLeft;
+      k.classList.remove('wide');
+      let box = k.parentElement;
+      while (box && getComputedStyle(box).display === 'inline') box = box.parentElement;      // bold text has no width of its own
+      if (box && box.clientWidth && k.getBoundingClientRect().width > box.clientWidth + 1) {
+        k.classList.add('wide');
+        k.scrollLeft = left;
+      }
     });
   };
+  const fitAll = () => requestAnimationFrame(() => LoopRender.fitWide());
+  window.addEventListener('resize', fitAll);
+  document.fonts.addEventListener('loadingdone', fitAll);
   document.addEventListener('toggle', (e) => {
     if (e.target.matches && e.target.matches('details') && e.target.open) LoopRender.fitWide(e.target);
   }, true);

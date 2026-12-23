@@ -1275,6 +1275,29 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
         width = page.evaluate('''() => { document.querySelectorAll('details').forEach((d) => { d.open = true; });
             return document.documentElement.scrollWidth - innerWidth; }''')      # in one step: a redraw closes the folds
         check(page, width <= 1, f'{tab} with every fold open: no sideways scroll ({width} px too wide)', failures)
+    root = r'$\sqrt{' + '+'.join(f'x_{{{k}}}' for k in range(14)) + '}$'      # one piece: too wide for a phone, not for a phone on its side
+    maths = tmp / 'research' / 'maths.json'
+    maths.write_text(json.dumps({'title': 'Maths', 'blocks': [text(f'**In bold {root}**'), {'type': 'defs', 'items': [{'term': 'root', 'def': root}]}]}))
+    page.goto(base + f"#/item/{loop(loop_bin, repo, 'post', 'review', '--from', 's', '--importance', 'low', '--spec', str(maths))}")
+    page.reload()
+    page.wait_for_selector('.defs .katex')
+    size = lambda w, h: lambda: page.set_viewport_size({'width': w, 'height': h})
+    late_font = lambda: page.evaluate("""() => { document.querySelectorAll('.katex.wide').forEach((k) => k.classList.remove('wide'));
+        const f = new FontFace('late', 'url(vendor/katex/fonts/KaTeX_Main-Regular.woff2)'); document.fonts.add(f); return f.load().then(() => 0); }""")
+    for name, act, n in (('on its side', size(844, 390), 0), ('turned upright', size(390, 844), 2), ('narrower', size(320, 844), 2),
+                         ('once a font has loaded', late_font, 2), ('back on its side', size(844, 390), 0)):
+        act()
+        for _ in range(30):                               # polled: the page's CSP refuses wait_for_function
+            got = page.evaluate("[document.querySelectorAll('.katex.wide').length, document.documentElement.scrollWidth - innerWidth]")
+            if got[0] == n and got[1] <= 1:
+                break
+            page.wait_for_timeout(100)
+        check(page, got[0] == n and got[1] <= 1, f'A long formula in bold and one in a definition, {name}: {n} scroll on their own, the page does not {got}', failures)
+        if name == 'turned upright':
+            left = page.evaluate('''() => { const k = document.querySelector('.katex.wide'); k.scrollLeft = 20;
+                window.LoopRender.fitWide(); return k.scrollLeft; }''')
+            check(page, left == 20, f'A formula measured again stays where it was scrolled to {left}', failures)
+    page.set_viewport_size(vp)
     page.goto(base + '#/research/nothing')
     page.wait_for_selector('text=No research page called nothing')
     check(page, not errors, f'Research: no console errors {errors}', failures)
