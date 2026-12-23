@@ -1206,11 +1206,11 @@
     main().replaceChildren(head, body, ...(perm ? [cards[0], perm, ...cards.slice(1)] : cards), thread, generalBox || '',
       ...(bundlePanel ? [bundlePanel] : []), askedBox(id) || '', answerPanel, foot);
     requestAnimationFrame(() => window.LoopRender.fitWide(main()));
-    let sig = JSON.stringify([it.details, it.forwarded, it.auto_verdicts]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
+    let sig = JSON.stringify([it.details, it.forwarded, it.auto_verdicts, it.carried]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
     const check = async (force) => {
       if (!force) await loadTree();
       const fresh = await getJSON(`items/${id}/item.json`);
-      const s = JSON.stringify([fresh.details, fresh.forwarded, fresh.auto_verdicts]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
+      const s = JSON.stringify([fresh.details, fresh.forwarded, fresh.auto_verdicts, fresh.carried]) + [...tree.paths].filter((p) => p.includes(`/${id}/`)).join();
       if (force || s !== sig) {
         sig = s;
         Object.assign(it, fresh);
@@ -1307,6 +1307,12 @@
     return out;
   }
 
+  // Why your approval of a row still holds at a later commit (`loop carry-approval`), for each commit it was kept at.
+  const KEPT = { merge: 'it only merges the base branch or approved PRs', fix: 'a small fix a reviewer asked for' };
+  const keptApprovals = (it, p, g) => (it.carried || [])
+    .filter((c) => g && !g.auto && g.verdict === 'approve' && prKey(c) === prKey(p) && c.approved_at === g.at)
+    .map((c) => el('div', { class: 'bkept' }, `Your approval was kept at the new commit ${c.head.slice(0, 8)}: ${KEPT[c.kind]}, passed by ${c.reviewer} — ${c.text} · ${age(c.at)} ago`));
+
   // The rows of a bundle, below its content: each PR's class, why, the verdict sent, Approve / Changes with a note,
   // and a link down to the section that reviews it. Verdicts chosen and not yet sent are kept in the item's
   // store ('prs') until "Send review" sends them. after() updates the answer panel's count.
@@ -1338,6 +1344,7 @@
         el('div', { class: 'bwhy', html: inline(p.why || '') }),
         g ? el('div', { class: `bgiven ${g.verdict}` }, g.auto ? `Auto-approved by ${g.auto}` : `You sent: ${g.verdict === 'approve' ? 'approve' : 'changes'}`,
           g.text ? ` — ${g.text}` : '', g.at ? ` · ${age(g.at)} ago` : '') : null,
+        keptApprovals(it, p, g),
         el('div', { class: 'choices bverdict' }, btn('approve', 'Approve'), btn('changes', 'Changes')),
         note);
     });

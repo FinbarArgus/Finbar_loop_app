@@ -2749,6 +2749,24 @@ def run(loop_bin, graph, shots):
                       f'Bundle: an auto-approved row names its reviewer; one at an old head does not count {given}', failures)
                 if shots:
                     page.locator('.bundle').screenshot(path=f'{shots}/{label}-bundle-auto.png')
+                # An approval kept at a later commit (`loop carry-approval`) says why on its row; one from before Finbar's
+                # latest verdict does not show.
+                kept = lambda k, at, text: {'repo': 'CA', 'pr': k, 'approved_at': at, 'head': 'beef5678' + '0' * 32, 'kind': 'merge',
+                                            'reviewer': 'review-backend', 'at': '2026-12-23T11:00:00+13:00', 'text': text}
+                (repo / f'answers/{aid}').mkdir(parents=True, exist_ok=True)
+                (repo / f'answers/{aid}/a.json').write_text(json.dumps({'kind': 'answer', 'text': '', 'at': '2026-12-22T21:00:00Z', 'prs': [
+                    {'repo': 'CA', 'pr': k, 'verdict': 'approve', 'text': ''} for k in (650, 652)]}))
+                ap.write_text(json.dumps({**json.loads(ap.read_text()), 'carried': [
+                    kept(650, '2026-12-22T21:00:00Z', 'Merges master for #649: https://github.com/physiomelinks/circulatory_autogen/actions/runs/20451234567/job/58765432109'), kept(652, '2026-12-21T21:00:00Z', 'old')]}))
+                page.reload()
+                page.wait_for_selector('.bundle .bkept')
+                said = page.locator('.bundle .bkept').all_inner_texts()
+                check(page, len(said) == 1 and said[0].startswith('Your approval was kept at the new commit beef5678: it only merges the base '
+                                                                  'branch or approved PRs, passed by review-backend — Merges master for #649')
+                      and page.locator('.bundle .bpr.cls-high .bkept').count() == 1 and narrow(),
+                      f'Bundle: an approval kept at a later commit says why {said}', failures)
+                if shots:
+                    page.locator('.bundle').screenshot(path=f'{shots}/{label}-bundle-kept.png')
                 loop(loop_bin, repo, 'close', aid)
                 (repo / 'state/pr_triage.json').write_text(json.dumps({'classes': {
                     'high': {'reviews': 1, 'answered': 1, 'change_requests': 1, 'agreed': 0, 'agreement': 0.0},
