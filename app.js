@@ -2517,6 +2517,11 @@
     const tabs = el('nav', { class: 'tabs' }, MINE_TABS.map(([k, l]) => el('a', { href: `#/manual/${k}`, class: k === tab ? 'on' : '' },
       l, el('span', { class: 'n' }, String(mine.entries.filter((e) => e.kind === k && !e.done).length)))));
     const body = el('div', { class: 'mine' });
+    // Puts a dropped file's form in its card, found by key: a redraw while the file picker is open replaces the card.
+    const place = (root, key, box) => {
+      const card = root && [...root.children].find((c) => c.dataset.card === key);
+      if (card) card.insertBefore(box, card.children[2] || null);
+    };
     if (tab === 'student') {
       const who = safeGet('loop.mine.student') || 'all';
       body.append(el('div', { class: 'switch wrap' }, ['all', ...mine.people].map((p) => el('button', {
@@ -2526,7 +2531,7 @@
       (who === 'all' ? mine.people : [who]).forEach((p) => {
         const mineP = byPrio(open.filter((e) => e.student === p));
         const card = el('section', { class: 'mgroup', 'data-card': `${tab}:${p}` }, el('h3', {}, p, el('span', { class: 'n' }, ` ${mineP.length}`)));
-        card.append(dropZone(`Drop files to review for ${p}`, (files) => card.insertBefore(newEntryForm('student', files, { student: p }, redraw), card.children[2] || null)),
+        card.append(dropZone(`Drop files to review for ${p}`, (files) => place(main().querySelector('.mine'), card.dataset.card, newEntryForm('student', files, { student: p }, redraw))),
           linkForm('student', { student: p }, redraw, `+ Add a link for ${p} (Overleaf, …)`));
         mineP.forEach((e) => card.append(entryRow(e, redraw)));
         body.append(card);
@@ -2560,8 +2565,8 @@
       PRIOS.forEach(([p, label]) => {
         const list = byPrio(open.filter((e) => (e.priority || 'med') === p));
         const card = el('section', { class: `mgroup prio-${p}`, 'data-card': `${tab}:${p}` }, el('h3', {}, label, el('span', { class: 'n' }, ` ${list.length}`)));
-        if (tab === 'read') card.append(dropZone(`Drop papers (PDF) here: ${label.toLowerCase()} priority`, (files) => card.insertBefore(newEntryForm('read', files, { priority: p }, redraw), card.children[2] || null), '.pdf,application/pdf'));
-        if (tab === 'other') card.append(dropZone(`Drop files here: ${label.toLowerCase()} priority`, (files) => card.insertBefore(newEntryForm('other', files, { priority: p }, redraw), card.children[2] || null)));
+        if (tab === 'read') card.append(dropZone(`Drop papers (PDF) here: ${label.toLowerCase()} priority`, (files) => place(main().querySelector('.mine'), card.dataset.card, newEntryForm('read', files, { priority: p }, redraw)), '.pdf,application/pdf'));
+        if (tab === 'other') card.append(dropZone(`Drop files here: ${label.toLowerCase()} priority`, (files) => place(main().querySelector('.mine'), card.dataset.card, newEntryForm('other', files, { priority: p }, redraw))));
         list.forEach((e) => card.append(entryRow(e, redraw, tab === 'student' ? el('span', { class: 'badge' }, e.student) : null)));
         body.append(card);
       });
@@ -2573,10 +2578,7 @@
       el('div', { class: 'mrow' }, el('div', { class: 'mmain' }, el('div', { class: 'mtitle' }, e.title || (e.files || [])[0] || 'note'),
         el('div', { class: 'status' }, why ? `Waiting: ${why}` : 'Deleted within about a minute (by the scheduled script)…'))))) : null;
     // The open forms of dropped files move to the new page: only they hold the files.
-    main().querySelectorAll('.mgroup > .newentry.dropped').forEach((box) => {
-      const card = [...body.children].find((c) => c.dataset.card === box.parentElement.dataset.card);
-      if (card) card.insertBefore(box, card.children[2] || null);
-    });
+    main().querySelectorAll('.mgroup > .newentry.dropped').forEach((box) => place(body, box.parentElement.dataset.card, box));
     main().replaceChildren(tabs, ...(deleting ? [deleting] : []), body, hist);
     drawSide().catch(() => {});
     const watched = () => [...tree.sha].filter(([x]) => x.startsWith('personal/') || x.startsWith('delete_requests/')).join();

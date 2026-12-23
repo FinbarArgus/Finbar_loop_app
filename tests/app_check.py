@@ -2259,6 +2259,13 @@ def run(loop_bin, graph, shots):
                     document.dispatchEvent(new Event('visibilitychange')); Date.now = now; }''')
                 page.wait_for_timeout(1500)
                 check(page, page.locator('.mgroup > .newentry').count() == 1, 'Students: a dropped file survives coming back to the app', failures)
+                page.locator('.mgroup > .newentry button.ghost').first.click()
+                # the page redraws while the file picker is open: the picked file goes to the card now on the page
+                page.evaluate("window.oldPick = document.querySelector('.mgroup input[type=file]')")
+                page.evaluate('() => window.LoopApp.route({ quiet: true })')
+                page.evaluate('''() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'fig.png', { type: 'image/png' }));
+                    window.oldPick.files = d.files; window.oldPick.dispatchEvent(new Event('change')); }''')
+                check(page, page.locator('.mgroup > .newentry').count() == 1, 'Students: a file picked while the page redraws is kept', failures)
                 page.locator('.mgroup > .newentry button.primary').click(timeout=5000)
                 page.locator('.mrow').nth(1).wait_for()
                 st = [json.loads(f.read_text()) for f in sorted((repo / 'personal').glob('student-*/entry.json'))]
