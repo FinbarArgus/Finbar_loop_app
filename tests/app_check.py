@@ -1162,7 +1162,7 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
     entry = tmp / 'research' / 'entry.json'
     entry.write_text(json.dumps({'title': f'Blood: a new fit {path}', 'summary': path, 'blocks': [
         text(f'### In {path}\n\nFrom {path}'), {'type': 'callout', 'title': path, 'md': path}, section(path, text(path)), section('Fit', text('Good.')),
-        section('Data', {'type': 'steps', 'title': path, 'steps': [{'title': path, 'what': path}]}, {'type': 'defs', 'title': path, 'items': [{'term': path, 'def': path}]})]}))
+        section('Data', {'type': 'steps', 'title': path, 'steps': [{'title': path, 'what': path}]}, {'type': 'defs', 'title': path, 'items': [{'term': path, 'def': path}, {'term': 'p50', 'def': 'The pressure at which half of the haemoglobin holds oxygen.'}]})]}))
     post = ('post', 'review', '--from', 's', '--importance', 'low', '--spec', str(entry))
     old = loop(loop_bin, repo, *post)
     loop(loop_bin, repo, 'research', 'add', 'oxyhaemoglobin', '--spec', str(spec), '--with', old, '--from', 's')
@@ -1217,6 +1217,8 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
         : [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
             .map((e) => `${e.tagName}.${e.className}`)''')
     check(page, not wide(), f'A long path in a title, heading or text: no sideways scroll on the entry {wide()}', failures)
+    widths = page.evaluate("[...document.querySelectorAll('.defs dd')].map((e) => Math.round(e.getBoundingClientRect().width))")
+    check(page, len(widths) == 2 and min(widths) > 250, f'A long path as a term leaves its definition readable {widths}', failures)
     if shots:
         page.screenshot(path=f'{shots}/{label}-long-path.png', full_page=True)
     page.goto(base + '#/list/review')

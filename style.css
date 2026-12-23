@@ -305,8 +305,8 @@ li.step .mathscroll { background: var(--panel); border-radius: 8px; padding: 6px
 .sfield .md p { margin: .2em 0; }
 .stick { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); margin-top: 6px; cursor: pointer; }
 
-section.defs dl { display: grid; grid-template-columns: minmax(5em, max-content) 1fr; gap: 6px 14px; margin: 6px 0; align-items: baseline; }
-section.defs dt { font-weight: 600; }
+section.defs dl { display: grid; grid-template-columns: fit-content(50%) 1fr; gap: 6px 14px; margin: 6px 0; align-items: baseline; }
+section.defs dt { font-weight: 600; min-width: 5em; }
 section.defs dd { margin: 0; color: var(--ink); }
 @media (max-width: 480px) { section.defs dl { grid-template-columns: 1fr; gap: 0; } section.defs dd { margin: 0 0 8px; color: var(--muted); } }
 
