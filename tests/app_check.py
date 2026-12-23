@@ -1293,10 +1293,25 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
                 break
             page.wait_for_timeout(100)
         check(page, got[0] == n and got[1] <= 1, f'A long formula in bold and one in a definition, {name}: {n} scroll on their own, the page does not {got}', failures)
-        if name == 'turned upright':
-            left = page.evaluate('''() => { const k = document.querySelector('.katex.wide'); k.scrollLeft = 20;
-                window.LoopRender.fitWide(); return k.scrollLeft; }''')
-            check(page, left == 20, f'A formula measured again stays where it was scrolled to {left}', failures)
+        if name == 'turned upright' and label == 'phone':
+            slides = []
+            for act in (lambda k: page.set_viewport_size({'width': 390, 'height': 844 - k % 2 * 56}),      # the address bar shows or hides
+                        lambda k: page.evaluate('window.LoopRender.fitWide()')):
+                x, y = page.evaluate('''() => { const k = document.querySelector('.katex.wide'); k.scrollLeft = 0; k.scrollIntoView({block: 'center'});
+                    const r = k.getBoundingClientRect(); return [r.right - 40, r.top + r.height / 2]; }''')
+                cdp = ctx.new_cdp_session(page)
+                touch = lambda kind, *at: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [dict(zip('xy', at))] if at else []})
+                touch('touchStart', x, y)
+                for k in range(1, 21):
+                    touch('touchMove', x - 10 * k, y)
+                    if k % 4 == 0:
+                        act(k // 4)
+                    page.wait_for_timeout(16)
+                touch('touchEnd')
+                page.wait_for_timeout(100)
+                slides.append(page.evaluate("document.querySelector('.katex.wide').scrollLeft"))
+                size(390, 844)()
+            check(page, min(slides) > 150, f'A finger slides a long formula 200 px while the window changes height, and while formulas are measured {slides}', failures)
     page.set_viewport_size(vp)
     page.goto(base + '#/research/nothing')
     page.wait_for_selector('text=No research page called nothing')

@@ -456,20 +456,23 @@
     (root || document).querySelectorAll('.mathscroll, .katex-display').forEach((m) => {
       m.classList.toggle('scrolls', m.scrollWidth > m.clientWidth + 2);
     });
-    (root || document).querySelectorAll('.md .katex, .defs .katex, .item-head h2 .katex').forEach((k) => {
-      if (k.closest('.katex-display')) return;
-      const left = k.scrollLeft;
-      k.classList.remove('wide');
+    // Read every width, then change the classes: one layout. The drawn formula inside .katex has the same width with
+    // and without the scroll, so the scroll stays on while measuring: taking it off would stop a finger sliding it.
+    const wide = [...(root || document).querySelectorAll('.md .katex, .defs .katex, .item-head h2 .katex')].map((k) => {
+      if (k.closest('.katex-display')) return [k, false];
       let box = k.parentElement;
       while (box && getComputedStyle(box).display === 'inline') box = box.parentElement;      // bold text has no width of its own
-      if (box && box.clientWidth && k.getBoundingClientRect().width > box.clientWidth + 1) {
-        k.classList.add('wide');
-        k.scrollLeft = left;
-      }
+      return [k, !!(box && box.clientWidth) && k.querySelector('.katex-html').getBoundingClientRect().width > box.clientWidth + 1];
     });
+    wide.forEach(([k, on]) => k.classList.toggle('wide', on));
   };
   const fitAll = () => requestAnimationFrame(() => LoopRender.fitWide());
-  window.addEventListener('resize', fitAll);
+  // A phone also resizes the window, in height only, whenever its address bar hides or shows
+  let width = document.documentElement.clientWidth;
+  window.addEventListener('resize', () => {
+    const now = document.documentElement.clientWidth;
+    if (now !== width) { width = now; fitAll(); }
+  });
   document.fonts.addEventListener('loadingdone', fitAll);
   document.addEventListener('toggle', (e) => {
     if (e.target.matches && e.target.matches('details') && e.target.open) LoopRender.fitWide(e.target);
