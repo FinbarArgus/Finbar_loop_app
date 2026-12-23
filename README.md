@@ -26,6 +26,9 @@ This repository holds code only. The items, figures and answers are in the priva
      drop or attach images. The agent's reply (text, figures) appears under your request; the page
      checks for it every 20 seconds;
    - **Your answer**: pick an option and/or write your answer, with images if useful.
+4. **Research**, right of Issues, holds one page per topic with everything found out on it, to read at any time. The
+   sessions write them (`loop research`, the data repo's README). A page links the entries it was made from, and at its
+   top any entry posted on the topic that is not merged in yet; an entry links its research page.
 
 ## Files
 

@@ -1140,6 +1140,77 @@ def check_section_comments(browser, base, loop_bin, tmp, vp, label, shots, failu
     ctx.close()
 
 
+def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """The Research tab right of Issues: one page per topic, its sections, figure and entries; an entry posted on the
+    topic shows as not merged in, and links the page; a reload of the ledger keeps the sections being read open."""
+    (tmp / 'research').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'research', None)
+    png = tmp / 'research' / 'curve.png'
+    png.write_bytes(bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c636000'
+                                  '0002000154a24f5d0000000049454e44ae426082'))
+    section = lambda title, *blocks: {'type': 'section', 'title': title, 'summary': f'About {title}', 'blocks': list(blocks)}
+    text = lambda md: {'type': 'text', 'md': md}
+    spec = tmp / 'research' / 'page.json'
+    spec.write_text(json.dumps({'title': 'Oxyhaemoglobin', 'summary': 'How $O_2$ binds to haemoglobin.', 'blocks': [
+        text('What is known so far.'), section('Binding', text('The curve is $S = p^n/(p^n + p_{50}^n)$.'), {'type': 'figure', 'src': 'curve.png', 'caption': 'The curve'}),
+        section('Bohr effect', text('It shifts right.')), section('Sources', text('Two papers.'))]}))
+    entry = tmp / 'research' / 'entry.json'
+    entry.write_text(json.dumps({'title': 'Blood: a new fit', 'blocks': [text('p50 is 26.8 mmHg.')]}))
+    post = ('post', 'review', '--from', 's', '--importance', 'low', '--spec', str(entry))
+    old = loop(loop_bin, repo, *post)
+    loop(loop_bin, repo, 'research', 'add', 'oxyhaemoglobin', '--spec', str(spec), '--with', old, '--from', 's')
+    new = loop(loop_bin, repo, *post, '--topic', 'oxyhaemoglobin')
+    (repo / 'state' / 'issues.json').write_text(json.dumps({'generated': '2026-12-01T10:00:00+13:00', 'counts': {}, 'issues': []}))
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/question')
+    page.wait_for_selector('.tabs a.tresearch')
+    names = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => a.className.split(' ')[0] || a.getAttribute('href'))")
+    rights = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => Math.round(a.getBoundingClientRect().right))")
+    check(page, names[-2:] == ['tissues', 'tresearch']
+          and page.evaluate("document.querySelector('.tabs a.tresearch').getBoundingClientRect().right <= innerWidth"),
+          f'Research: the tab right of Issues, on screen ({names}, right edges {rights})', failures)
+    page.locator('.tabs a.tresearch').click()
+    page.wait_for_selector('.card.research')
+    card = page.locator('.card.research').inner_text()
+    check(page, page.locator('.card.research').count() == 1 and 'Oxyhaemoglobin' in card and '1 entry' in card and '1 not merged in yet' in card,
+          f'Research: a card per page with its entries and what is not merged in ({card!r})', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-research.png', full_page=True)
+    page.locator('.card.research').click()
+    page.wait_for_selector('.research-page .toc')
+    check(page, page.locator('.research-page .toc li').count() == 3 and page.locator('.about-box.unmerged a').get_attribute('href') == f'#/item/{new}'
+          and page.locator('.about-box.merged a').get_attribute('href') == f'#/item/{old}',
+          'Research: a page lists its sections, the entry to merge at the top and the one it holds at the bottom', failures)
+    page.wait_for_selector('.research-page details.section[open] img')      # a section with a figure starts open
+    page.locator('.research-page details.section summary').first.click()    # he closes it and reads the second
+    page.locator('.research-page details.section summary').nth(1).click()
+    opened = lambda: page.evaluate("[...document.querySelectorAll('.research-page details.section')].map((d) => d.open)")
+    check(page, page.locator('.research-page .katex').count() >= 2, 'Research: the page draws its maths and figure', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-research-page.png', full_page=True)
+    loop(loop_bin, repo, 'research', 'update', 'oxyhaemoglobin', '--with', new, '--from', 's')
+    page.locator('#refresh').click()
+    page.wait_for_selector('.about-box.unmerged', state='detached')
+    check(page, page.locator('.about-box.merged a').count() == 2 and opened() == [False, True, False],
+          'Research: a new version shows at once and keeps the sections as he left them', failures)
+    check(page, page.locator('#msgbar').inner_text().count('Research · oxyhaemoglobin') == 1, 'Research: a message names the page it is about', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Research: no sideways scroll', failures)
+    page.goto(base + f'#/item/{new}')
+    page.wait_for_selector('.about-box.topics a')
+    link = page.locator('.about-box.topics a')
+    check(page, link.inner_text() == 'Oxyhaemoglobin' and link.get_attribute('href') == '#/research/oxyhaemoglobin',
+          'Research: an entry links its research page', failures)
+    page.goto(base + '#/research/nothing')
+    page.wait_for_selector('text=No research page called nothing')
+    check(page, not errors, f'Research: no console errors {errors}', failures)
+    ctx.close()
+
+
 def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     """The Issues tab beside Questions and Review: needs-review issues count red on the tab and come first; a choice is
     saved as issue_requests/<stamp>.json and the issue stops counting red. The triage owl sits at the Tree's right edge
@@ -1184,7 +1255,7 @@ def check_issues(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector('.tabs a.tissues')
     tab = page.locator('.tabs a.tissues')
     names = page.evaluate("[...document.querySelectorAll('nav.tabs > a')].map((a) => a.className.split(' ')[0] || a.getAttribute('href'))")
-    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '7' and names[-1] == 'tissues'
+    check(page, tab.locator('.nb').inner_text() == '2' and tab.locator('.n').text_content() == '7' and names[-1] == 'tissues'      # no Research tab without pages
           and page.evaluate("document.querySelector('.tabs a.tissues').getBoundingClientRect().right <= innerWidth"),
           f'Issues: a tab after Questions and Review, 7 open with 2 in red (not the assigned or sent ones), all on screen ({names})',
           failures)
@@ -3342,6 +3413,7 @@ def run(loop_bin, graph, shots):
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_issues(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_research(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_priorities(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_agents(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_message_bar(browser, base, loop_bin, tmp_l, vp, label, shots, failures)

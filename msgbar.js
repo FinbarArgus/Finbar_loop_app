@@ -7,7 +7,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.LoopMsgBar = api;
 })(typeof self !== 'undefined' ? self : this, function () {
-  const VIEWS = { status: 'Status', tasks: 'Tasks', manual: 'Manual', tree: 'Tree', permission: 'Permission', issues: 'Issues' };
+  const VIEWS = { status: 'Status', tasks: 'Tasks', manual: 'Manual', tree: 'Tree', permission: 'Permission', issues: 'Issues', research: 'Research' };
   const BOARD = { question: 'Questions', review: 'Review' };
   const HALVES = { later: 'Later', sending: 'Sending' };
 
