@@ -1587,12 +1587,12 @@
     if (!cls.length) return '';
     const pct = (x) => (x == null ? '–' : `${Math.round(x * 100)}%`);
     return el('section', { class: 'status-card triage' }, el('h3', {}, 'Triage accuracy'),
-      el('table', { class: 'ttable' },
+      el('div', { class: 'tablewrap' }, el('table', { class: 'ttable' },
         el('thead', {}, el('tr', {}, ['Class', 'PRs', 'Answered', 'Changes asked', 'Prediction right'].map((h) => el('th', {}, h)))),
         el('tbody', {}, cls.map(([name, c]) => el('tr', { 'data-class': name },
           el('td', {}, el('span', { class: `badge cls ${name}` }, name)), el('td', {}, String(c.reviews)),
           el('td', {}, String(c.answered)), el('td', {}, String(c.change_requests)),
-          el('td', {}, `${pct(c.agreement)}${c.answered ? ` (${c.agreed}/${c.answered})` : ''}`))))),
+          el('td', {}, `${pct(c.agreement)}${c.answered ? ` (${c.agreed}/${c.answered})` : ''}`)))))),
       el('div', { class: 'who' }, 'The reviewer predicts each bundled PR\'s verdict before you answer; nothing is accepted for you.'));
   }
 
