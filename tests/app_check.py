@@ -960,9 +960,13 @@ def check_open_in_apps(browser, base, loop_bin, tmp, vp, label, shots, failures)
         button.click()
         text('choose Allow')
         n, server['question'] = len(calls), {8788: 0.8}
+        page.evaluate('''() => { window.shown = [];             // the text is gone in 0.8 s: keep all that were shown
+            new MutationObserver(() => window.shown.push(document.querySelector('.oastate').innerText))
+                .observe(document.querySelector('.oastate'), { childList: true, subtree: true }); }''')
         box.get_by_role('button', name='Try again').click()
-        text('Looking for CUFLynx')
         text('choose Allow')
+        shown = page.evaluate('window.shown')
+        check(page, any('Looking for CUFLynx' in t for t in shown), f'Open in apps: says it is looking while it does {shown}', failures)
         check(page, calls[n:] == [8787, 8788], f'Open in apps: no more ports once the question is closed {calls[n:]}', failures)
         server.update(health={'app': 'CUFLynx'}, question={8788: 2.5})
         box.get_by_role('button', name='Try again').click()
@@ -1150,12 +1154,15 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
                                   '0002000154a24f5d0000000049454e44ae426082'))
     section = lambda title, *blocks: {'type': 'section', 'title': title, 'summary': f'About {title}', 'blocks': list(blocks)}
     text = lambda md: {'type': 'text', 'md': md}
+    path = '/home/someone/Documents/git_projects/a_repository/state/research/' + 'oxyhaemoglobin_' * 4 + 'notes.json'
     spec = tmp / 'research' / 'page.json'
     spec.write_text(json.dumps({'title': 'Oxyhaemoglobin', 'summary': 'How $O_2$ binds to haemoglobin.', 'blocks': [
         text('What is known so far.'), section('Binding', text('The curve is $S = p^n/(p^n + p_{50}^n)$.'), {'type': 'figure', 'src': 'curve.png', 'caption': 'The curve'}),
         section('Bohr effect', text('It shifts right.')), section('Sources', text('Two papers.'))]}))
     entry = tmp / 'research' / 'entry.json'
-    entry.write_text(json.dumps({'title': 'Blood: a new fit', 'blocks': [text('p50 is 26.8 mmHg.')]}))
+    entry.write_text(json.dumps({'title': f'Blood: a new fit {path}', 'summary': path, 'blocks': [
+        text(f'### In {path}\n\nFrom {path}'), {'type': 'callout', 'title': path, 'md': path}, section(path, text(path)), section('Fit', text('Good.')),
+        section('Data', {'type': 'steps', 'title': path, 'steps': [{'title': path, 'what': path}]}, {'type': 'defs', 'title': path, 'items': [{'term': path, 'def': path}, {'term': 'p50', 'def': 'The pressure at which half of the haemoglobin holds oxygen.'}]})]}))
     post = ('post', 'review', '--from', 's', '--importance', 'low', '--spec', str(entry))
     old = loop(loop_bin, repo, *post)
     loop(loop_bin, repo, 'research', 'add', 'oxyhaemoglobin', '--spec', str(spec), '--with', old, '--from', 's')
@@ -1210,6 +1217,18 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
     link = page.locator('.about-box.topics a')
     check(page, link.inner_text() == 'Oxyhaemoglobin' and link.get_attribute('href') == '#/research/oxyhaemoglobin',
           'Research: an entry links its research page', failures)
+    page.evaluate("document.querySelectorAll('details.section').forEach((d) => { d.open = true; })")
+    wide = lambda: page.evaluate('''() => document.documentElement.scrollWidth <= innerWidth + 1 ? []
+        : [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+            .map((e) => `${e.tagName}.${e.className}`)''')
+    check(page, not wide(), f'A long path in a title, heading or text: no sideways scroll on the entry {wide()}', failures)
+    widths = page.evaluate("[...document.querySelectorAll('.defs dd')].map((e) => Math.round(e.getBoundingClientRect().width))")
+    check(page, len(widths) == 2 and min(widths) > 250, f'A long path as a term leaves its definition readable {widths}', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-long-path.png', full_page=True)
+    page.goto(base + '#/list/review')
+    page.wait_for_selector('.card')
+    check(page, not wide(), f'A long path in a title: no sideways scroll on its card {wide()}', failures)
     page.goto(base + '#/research/nothing')
     page.wait_for_selector('text=No research page called nothing')
     check(page, not errors, f'Research: no console errors {errors}', failures)
