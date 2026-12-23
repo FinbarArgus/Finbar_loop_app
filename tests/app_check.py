@@ -1189,6 +1189,11 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector('.research-page details.section[open] img')      # a section with a figure starts open
     page.locator('.research-page details.section summary').first.click()    # he closes it and reads the second
     page.locator('.research-page details.section summary').nth(1).click()
+    mark = page.evaluate('''() => [...document.querySelectorAll('.research-page details.section > summary')].map((s) => {
+        const m = getComputedStyle(s, '::before'), t = s.querySelector('.stitle').getBoundingClientRect(), b = s.getBoundingClientRect();
+        return [parseFloat(m.width), Math.round(t.top - b.top), Math.round(t.left - b.left)]; })''')
+    check(page, len(mark) == 3 and all(w < 20 and top < 20 and left >= w + 14 for w, top, left in mark),
+          f'Sections: the open/close mark is beside the heading (its width, the heading from top and left: {mark})', failures)
     opened = lambda: page.evaluate("[...document.querySelectorAll('.research-page details.section')].map((d) => d.open)")
     check(page, page.locator('.research-page .katex').count() >= 2, 'Research: the page draws its maths and figure', failures)
     if shots:
