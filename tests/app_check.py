@@ -1165,7 +1165,8 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
         section('Data', {'type': 'steps', 'title': path, 'steps': [{'title': path, 'what': path}]}, {'type': 'defs', 'title': path, 'items': [{'term': path, 'def': path}, {'term': 'p50', 'def': 'The pressure at which half of the haemoglobin holds oxygen.'}]}),
         {'type': 'diagram', 'title': 'Files', 'nodes': [{'id': n, 'title': n} for n in 'abc'], 'edges': [
             {'from': 'a', 'to': 'b', 'label': path}, {'from': 'b', 'to': 'c', 'label': 'a label of many short words that is longer than one line on a phone'}]},
-        {'type': 'checklist', 'items': [f'`{path}`', {'text': path, 'detail': path}]},
+        {'type': 'quiz', 'questions': [{'q': f'Where is {path}?', 'options': [path, f'`{path}`', 'Nowhere', 'Elsewhere'], 'correct': 0, 'why': path, 'ref': 'notes.md:1', 'show': [text('The notes.')]}]},
+        {'type': 'checklist', 'items': [f'`{path}`', {'text': path, 'detail': path}, '$$T = ' + ' + '.join(f'a_{k}' for k in range(20)) + '$$']},
         text('| ' + ' | '.join(f'column{k}' for k in range(8)) + ' |\n|' + '---|' * 8 + '\n| ' + ' | '.join(f'$x_{k}$' for k in range(8)) + ' |')]}))
     post = ('post', 'review', '--from', 's', '--importance', 'low', '--spec', str(entry))
     old = loop(loop_bin, repo, *post)
@@ -1244,6 +1245,14 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
     check(page, not wide(), f'A long command, path or link in a question: no sideways scroll {wide()}', failures)
     if shots:
         page.screenshot(path=f'{shots}/{label}-long-question.png', full_page=True)
+    f = repo / 'items' / old / 'item.json'
+    f.write_text(json.dumps({**json.loads(f.read_text()), 'blocking': True, 'holds_up': path, 'bundle': {'id': 'b', 'title': path, 'prs': [
+        {'repo': 'me/' + 'a_long_repository_name_' * 3, 'pr': 1, 'class': 'low', 'why': path, 'head': 'abc1234', 'url': 'https://example.org'}]}}))
+    page.goto(base + f'#/item/{old}')
+    page.locator('#refresh').click()
+    page.wait_for_selector('.bundle .bpr')
+    page.wait_for_selector('.badge.soon')
+    check(page, not wide(), f'A long repository name in a bundle, a long soon-blocking label: no sideways scroll {wide()}', failures)
     page.goto(base + '#/list/review')
     page.wait_for_selector('.card')
     check(page, not wide(), f'A long path in a title: no sideways scroll on its card {wide()}', failures)
