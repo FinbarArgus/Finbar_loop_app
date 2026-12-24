@@ -455,10 +455,10 @@
     (root || document).querySelectorAll('.mathscroll, .katex-display').forEach((m) => {
       m.classList.toggle('scrolls', m.scrollWidth > m.clientWidth + 2);
     });
-    (root || document).querySelectorAll('.md .katex:not(.wide)').forEach((k) => {
+    (root || document).querySelectorAll('.md .katex:not(.wide), .item-head h2 .katex:not(.wide)').forEach((k) => {
       if (k.closest('.katex-display')) return;
       const box = k.parentElement;
-      if (box && box.clientWidth && k.scrollWidth > box.clientWidth) k.classList.add('wide');
+      if (box && box.clientWidth && k.getBoundingClientRect().width > box.clientWidth + 1) k.classList.add('wide');
     });
   };
   document.addEventListener('toggle', (e) => {

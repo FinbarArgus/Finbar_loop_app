@@ -1256,6 +1256,25 @@ def check_research(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.goto(base + '#/list/review')
     page.wait_for_selector('.card')
     check(page, not wide(), f'A long path in a title: no sideways scroll on its card {wide()}', failures)
+    shell = loop(loop_bin, repo, 'post', 'question', '--from', 's', 'A long start of a title, so that its maths begins past the edge: D=$HOME' + '/tmp/a_folder' * 4 + ';p="$D/x"?')
+    loop(loop_bin, repo, 'close', shell)
+    (repo / 'state' / 'pr_triage.json').write_text(json.dumps({'classes': {'high': {
+        'reviews': 275, 'answered': 257, 'change_requests': 25, 'agreed': 231, 'agreement': 0.9}}, 'recent': []}))
+    cols = repo / 'state' / 'zotero_collections.json'
+    made = json.loads(cols.read_text())
+    made['collections'].append({**made['collections'][0], 'key': 'LONG0001', 'name': 'a long collection name ' * 4})
+    cols.write_text(json.dumps(made))
+    (repo / 'personal' / 'read-long').mkdir(parents=True)
+    (repo / 'personal' / 'read-long' / 'entry.json').write_text(json.dumps({
+        'id': 'read-long', 'kind': 'read', 'title': 'A paper', 'priority': 'low', 'deadline': None, 'done': False,
+        'created': '2026-01-01T00:00:00Z', 'files': [], 'zotero': {'name': 'reduction_and_ml / model_reduction_of_large_models'}}))
+    for tab, shows in (('list/question', '.htitle .katex'), (f'item/{shell}', '.item-head h2 .katex'), ('status', '.ttable'), ('manual', '.newcol option[value=LONG0001]'), ('manual/read', '.pextra .who')):
+        page.goto(base + f'#/{tab}')
+        page.reload()
+        page.wait_for_selector(shows, state='attached')
+        width = page.evaluate('''() => { document.querySelectorAll('details').forEach((d) => { d.open = true; });
+            return document.documentElement.scrollWidth - innerWidth; }''')      # in one step: a redraw closes the folds
+        check(page, width <= 1, f'{tab} with every fold open: no sideways scroll ({width} px too wide)', failures)
     page.goto(base + '#/research/nothing')
     page.wait_for_selector('text=No research page called nothing')
     check(page, not errors, f'Research: no console errors {errors}', failures)
