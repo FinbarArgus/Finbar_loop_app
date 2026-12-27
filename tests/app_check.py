@@ -2184,8 +2184,8 @@ def run(loop_bin, graph, shots):
                       f'answered questions move to the Questions history {page.locator("details.history > summary").inner_text()!r} {page.url.split("#")[-1]}', failures)
                 check(page, page.locator('.tabs a').count() == 3, 'three tabs (Permission, Questions, Review), history below', failures)
                 page.goto(base + '#/list/content')            # an old link lands on Review
-                page.wait_for_selector('.switch button >> text=In progress')
-                labels = page.locator('.switch button').all_inner_texts()
+                page.wait_for_selector('.switch.wrap button >> text=In progress')
+                labels = page.locator('.switch.wrap button').all_inner_texts()
                 check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'PRs', 'Collab', 'All']
                       and page.locator('.tabs a.on').inner_text().startswith('Review'),
                       f'Review filters, and #/list/content opens Review {labels}', failures)
