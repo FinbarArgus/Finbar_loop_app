@@ -635,8 +635,10 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 /* Issues tab: GitHub issues the triage owl sorts (app.js showIssues). */
 .card.issue.blocking { border-left: 4px solid var(--high); }
 .card.issue .ititle { display: block; font-weight: 600; margin: 4px 0; color: inherit; overflow-wrap: anywhere; }
-.cards.issues .irepo { margin: 14px 0 4px; font-size: 15px; }
-.cards.issues .irepo .n, .tabs .tissues .n, .tabs .tresearch .n { margin-left: 4px; color: var(--muted); font-weight: 400; }
+.cards.issues .irepo, .cards .topic { margin: 14px 0 4px; font-size: 15px; }
+.cards .topic { overflow-wrap: anywhere; }
+.switch.view { display: flex; width: fit-content; }
+.cards.issues .irepo .n, .cards .topic .n, .tabs .tissues .n, .tabs .tresearch .n { margin-left: 4px; color: var(--muted); font-weight: 400; }
 .badge.itriage.t-next { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); font-weight: 600; }
 .badge.itriage.t-later { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
 .badge.itriage.t-none { background: color-mix(in srgb, var(--ask) 22%, transparent); color: var(--ask); font-weight: 600; }

@@ -20,7 +20,9 @@ This repository holds code only. The items, figures and answers are in the priva
    or answered with nothing more expected from you. Sending items never count as blocking.
    **Later** on an item's card or page sets it aside (it writes `labels/<id>/<time>-later.json`; **Move to
    Now** writes `-now.json`, and the newest file wins). The Later tab shows in red how many of its items
-   still block an agent. Each item has:
+   still block an agent. Review lists its entries **By priority** or **By topic**, kept on each device: a heading per
+   project (what the title starts with, or the PR's repo), the highest total first (high 3, med 2, low 1, not yet
+   ready to review 0), in priority order under each heading. Each item has:
    - its content: text with maths, figures, file excerpts, a provenance schematic, a quiz, a checklist;
    - **More detail**: ask what you want to know before answering. Enter sends, and you can paste,
      drop or attach images. The agent's reply (text, figures) appears under your request; the page
