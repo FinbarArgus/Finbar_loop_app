@@ -148,14 +148,19 @@
   const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
     + '-' + Math.random().toString(36).slice(2, 5);
 
-  // Save images first, then the JSON that names them, so LOOP never sees a JSON before its images.
+  // What Finbar attaches goes beside the JSON that names it (in `images`): a picture as <stamp>-<k>.<ext>, any other file
+  // as <stamp>-<k>-<its name>. A .json file gets .txt added: every .json there is read as an answer or request.
+  const safeName = (n) => n.replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
+  const attachName = (ts, k, im) => (im.name ? `${ts}-${k}-${safeName(im.name).replace(/\.json$/i, '$&.txt')}` : `${ts}-${k}.${im.ext}`);
+  const ATTACHED_FILE = /^\d{8}T\d{6}Z-\w{1,3}(?:-sent)?-\d+-/;
+  // Save attachments first, then the JSON that names them, so LOOP never sees a JSON before its files.
   // `tail` ends the file name before .json: "-sent" names a collab entry's Links sent (sending.js LINKS_SENT).
   async function send(dir, id, body, images, tail = '') {
     const ts = stamp() + tail;
     const names = [];
     for (let k = 0; k < images.length; k++) {
-      const name = `${ts}-${k}.${images[k].ext}`;
-      await put(`${dir}/${id}/${name}`, images[k].bytes, `${id}: image for ${dir}`);
+      const name = attachName(ts, k, images[k]);
+      if (!await putRetrying(`${dir}/${id}/${name}`, images[k].bytes, `${id}: attachment for ${dir}`)) throw new Error(`${images[k].name || 'an image'} did not reach GitHub. Try again.`);
       names.push(name);
     }
     const doc = { id, ...body, images: names, at: new Date().toISOString(), device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
@@ -179,17 +184,22 @@
   }
   function sendAtOnce(dir, id, body, images, undo) {
     const ts = stamp();
-    const names = images.map((im, k) => `${ts}-${k}.${im.ext}`);
+    const names = images.map((im, k) => attachName(ts, k, im));
     const doc = { id, ...body, images: names, at: new Date().toISOString(), device: matchMedia('(max-width: 700px)').matches ? 'phone' : 'computer' };
     const path = `${dir}/${id}/${ts}.json`;
     tree.paths.add(path);
     dropTreeDirs();
+    const files = images.filter((im) => im.name);
+    const wait = files.length ? el('div', { class: 'sendwait', role: 'status' },
+      `Sending ${files.map((f) => `${f.name} (${megabytes(f.bytes.length)})`).join(', ')}. Keep the app open until this message goes.`) : null;
+    if (wait) document.body.append(wait);
     (async () => {
       for (let k = 0; k < images.length; k++) {
-        if (!await putRetrying(`${dir}/${id}/${names[k]}`, images[k].bytes, `${id}: image for ${dir}`)) return false;
+        if (!await putRetrying(`${dir}/${id}/${names[k]}`, images[k].bytes, `${id}: attachment for ${dir}`)) return false;
       }
       return putRetrying(path, new TextEncoder().encode(JSON.stringify(doc, null, 1)), `${id}: answer`);
     })().then((ok) => {
+      if (wait) wait.remove();
       if (ok) return;
       tree.paths.delete(path);
       dropTreeDirs();
@@ -206,8 +216,10 @@
     if (location.hash === `#/item/${id}`) route({ quiet: true });
   }
 
-  // ------------------------------------------------------------ images from the reader
+  // ------------------------------------------------------------ images and files from the reader
 
+  const MAX_FILE = 25e6;               // bytes; GitHub takes the file base64-coded, a third larger
+  const megabytes = (n) => (n < 1e5 ? `${Math.max(1, Math.round(n / 1000))} kB` : `${(n / 1e6).toFixed(1)} MB`);
   async function toImage(file) {
     const MAX = 1600;
     let bmp;
@@ -337,11 +349,34 @@
   const draftGet = (key) => (key ? safeGet(DRAFT + key) : '');
   const draftSet = (key, v) => { if (key) safeSet(DRAFT + key, v ? v : null); };
 
-  // A text box that takes images (attach, paste, drop). onSend(text, images) -> Promise. draft: its draft key.
+  // What is attached in each box and not sent yet, by draft key, kept while the app is open: a redraw (coming back from
+  // the phone's file picker makes one) must not lose it. paint(note) draws it in the box now on the page; `adding`
+  // resolves when the files picked have been read.
+  const attached = new Map();
+  function attachedTo(draft) {
+    if (!draft) return { list: [], paint: () => {}, adding: Promise.resolve() };
+    if (!attached.has(draft)) attached.set(draft, { list: [], paint: () => {}, adding: Promise.resolve() });
+    return attached.get(draft);
+  }
+  async function addFiles(att, files) {
+    for (const f of files) {
+      let note = '';
+      if (f.type.startsWith('image/')) att.list.push(await toImage(f));
+      else if (f.size > MAX_FILE) note = `Not attached: ${f.name} is ${megabytes(f.size)}, over the limit of ${megabytes(MAX_FILE)}.`;
+      else {
+        try {
+          att.list.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+        } catch (e) { note = `Not attached: ${f.name} could not be read.`; }
+      }
+      att.paint(note);
+    }
+  }
+
+  // A text box that takes images and files (attach, paste, drop). onSend(text, attachments) -> Promise. draft: its draft key.
   // urgent: while the usage hold is on, show an "Urgent: deliver now" tick; onSend gets {urgent} as its third argument.
   // empty: the status shown when Send is pressed with nothing to send.
   function composer({ placeholder, onSend, enterSends, sendLabel, extra, draft, urgent, empty }) {
-    const imgs = [];
+    const att = attachedTo(draft);
     const tick = el('input', { type: 'checkbox', class: 'urgent' });
     const urgentRow = urgent && heldNow ? el('label', { class: 'wstate urgentrow' }, tick, 'Urgent: deliver now, despite the usage hold') : null;
     // autocomplete off: the browser must not restore form text into a redrawn page, where it can land in another box.
@@ -350,18 +385,16 @@
     ta.addEventListener('input', () => draftSet(draft, ta.value));
     const thumbs = el('div', { class: 'thumbs' });
     const status = el('div', { class: 'status' });
-    const pick = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-    const add = async (files) => {
-      for (const f of files) {
-        if (!f.type.startsWith('image/')) continue;
-        const im = await toImage(f);
-        imgs.push(im);
-        const t = el('span', { class: 'thumb' }, el('img', { src: URL.createObjectURL(im.file), alt: '' }),
-          el('button', { class: 'x', title: 'remove', onclick: () => { imgs.splice(imgs.indexOf(im), 1); t.remove(); } }, '×'));
-        thumbs.append(t);
-      }
+    const pick = el('input', { type: 'file', multiple: true, hidden: true });
+    att.paint = (note = '') => {
+      thumbs.replaceChildren(...att.list.map((im) => el('span', { class: im.name ? 'thumb attfile' : 'thumb' },
+        im.name ? `${im.name} · ${megabytes(im.bytes.length)}` : el('img', { src: im.url || (im.url = URL.createObjectURL(im.file)), alt: '' }),
+        el('button', { class: 'x', title: 'remove', 'aria-label': 'Remove', onclick: () => { att.list = att.list.filter((x) => x !== im); att.paint(); } }, '×'))));
+      status.textContent = note;
     };
-    pick.addEventListener('change', () => add(pick.files));
+    if (att.list.length) att.paint();
+    const add = (files) => { const picked = [...files]; att.adding = att.adding.then(() => addFiles(att, picked)); };
+    pick.addEventListener('change', () => { add(pick.files); pick.value = ''; });
     ta.addEventListener('paste', (e) => {
       const files = [...(e.clipboardData || {}).files || []];
       if (files.length) { e.preventDefault(); add(files); }
@@ -375,30 +408,34 @@
       const text = ta.value.trim();
       const ready = extra ? extra.ready() : true;
       if (busy) return;
-      if (!text && !imgs.length && !(extra && extra.value())) {
+      busy = true;
+      await att.adding;
+      busy = false;
+      if (!text && !att.list.length && !(extra && extra.value())) {
         status.textContent = empty || 'Nothing to send: type a message first.';
         return;
       }
       if (!ready) return;
       busy = true;
-      status.textContent = 'Sending…';
-      // The box and its draft empty as the send starts, so a redraw during onSend never shows the sent text
+      // The box, its draft and its attachments empty as the send starts, so a redraw during onSend never shows the sent text
       // again; they come back only if the send fails. onSend throws only when nothing was sent.
       const typed = ta.value;
       draftSet(draft, null);
       ta.value = '';
       ta.dispatchEvent(new Event('change'));
+      const sending = att.list;
+      att.list = [];
+      att.paint('Sending…');
       try {
-        await onSend(text, imgs.slice(), { urgent: !!(urgentRow && tick.checked) });
+        await onSend(text, sending, { urgent: !!(urgentRow && tick.checked) });
         tick.checked = false;
-        imgs.length = 0;
-        thumbs.replaceChildren();
         status.textContent = 'Sent. LOOP picks it up within about a minute.';
       } catch (e) {
         ta.value = typed;
         draftSet(draft, typed);
         ta.dispatchEvent(new Event('change'));
-        status.textContent = `Not sent: ${e.message}`;
+        att.list = [...sending, ...att.list];
+        att.paint(`Not sent: ${e.message}`);
       }
       busy = false;
     };
@@ -407,7 +444,7 @@
     });
     box.append(extra ? extra.el : '', ta, urgentRow || '', thumbs,
       el('div', { class: 'row' },
-        el('button', { class: 'ghost', title: 'Attach images (or paste / drop them)', onclick: () => pick.click() }, '+ image'),
+        el('button', { class: 'ghost', title: 'Attach images or files, e.g. a PDF (or paste / drop them)', onclick: () => pick.click() }, '+ image or file'),
         pick, el('span', { class: 'grow' }), el('button', { class: 'primary', onclick: go }, sendLabel || 'Send')),
       status);
     return box;
@@ -1307,11 +1344,7 @@
       const ask = el('div', { class: 'ask' },
         el('div', { class: 'who' }, 'You asked', r.quiz != null ? ` (quiz question ${r.quiz + 1})` : '', ` · ${age(r.at)} ago`),
         r.text ? el('div', { html: inline(r.text) }) : null,
-        el('div', { class: 'thumbs' }, (r.images || []).map((n) => {
-          const img = el('img', { alt: '' });
-          fileUrl(`requests/${it.id}/${n}`).then((u) => { img.src = u; });
-          return img;
-        })));
+        el('div', { class: 'thumbs' }, (r.images || []).map((n) => attachment(`requests/${it.id}`, n))));
       const reply = el('div', { class: 'reply' });
       if (d) {
         reply.append(el('div', { class: 'who' }, `Detail added · ${age(d.at)} ago`));
@@ -1337,7 +1370,7 @@
     return el('details', { class: 'detail', open: (where.open ?? where.quiz == null) || draftGet(draft) ? true : null },
       el('summary', {}, label),
       composer({
-        placeholder: 'What do you want to know before answering? Enter sends; Shift+Enter for a new line. Paste or attach images.',
+        placeholder: 'What do you want to know before answering? Enter sends; Shift+Enter for a new line. Paste or attach images and files.',
         enterSends: true,
         draft,
         sendLabel: 'Ask',
@@ -1443,11 +1476,7 @@
         a.choice && !(a.answers || []).some((x) => x.choice === a.choice)
           ? el('div', { class: 'choice' }, a.choice, a.people ? `: ${a.people.join(', ')}` : '') : null,
         a.text ? el('div', { html: inline(a.text) }) : null,
-        el('div', { class: 'thumbs' }, (a.images || []).map((n) => {
-          const img = el('img', { alt: '' });
-          fileUrl(`answers/${it.id}/${n}`).then((u) => { img.src = u; });
-          return img;
-        }))));
+        el('div', { class: 'thumbs' }, (a.images || []).map((n) => attachment(`answers/${it.id}`, n)))));
     }
     if (it.collab) shown.unshift(collabBox(it));
     // Each section's thread above its comment box; the General thread above the comment box at the bottom.
@@ -1509,8 +1538,8 @@
       if (asked.length) sent.append(el('div', { class: 'asked-after' }, 'Questions about this: ', ...asked.map(entryLink)));
     }
     const comp = composer({
-      placeholder: it.kind === 'review' ? 'Comments for the agent (optional). Images welcome.'
-        : qs.length > 1 ? 'Anything for all the questions (optional). Images welcome.' : 'Anything else (optional). Images welcome.',
+      placeholder: it.kind === 'review' ? 'Comments for the agent (optional). Images and files (e.g. a PDF) welcome.'
+        : qs.length > 1 ? 'Anything for all the questions (optional). Images and files (e.g. a PDF) welcome.' : 'Anything else (optional). Images and files (e.g. a PDF) welcome.',
       enterSends: false,
       draft: `item.${it.id}.answer`,
       sendLabel: it.kind === 'review' ? 'Send review' : prev.length ? 'Send follow-up' : qs.length > 1 ? 'Send answers' : 'Send answer',
@@ -1539,6 +1568,8 @@
           const s2 = store(it.id);
           Object.entries(kept).forEach(([k, v]) => s2.set(k, v));
           if (text) draftSet(`item.${it.id}.answer`, text);
+          const att = attachedTo(`item.${it.id}.answer`);
+          att.list = [...imgs, ...att.list];
           if (justSent === it.id) justSent = null;
         });
         if (it.bundle) st.set('prs', {});
@@ -1657,7 +1688,7 @@
     return el('details', { class: 'detail amsg', 'data-agent': r.name, open: open || draftGet(`agent.${r.name}.message`) ? true : null },
       el('summary', {}, `Message ${r.name}`),
       composer({
-        placeholder: 'Guide this agent. It is typed into its session within seconds (or restarts it). Images welcome.',
+        placeholder: 'Guide this agent. It is typed into its session within seconds (or restarts it). Images and files (e.g. a PDF) welcome.',
         enterSends: false,
         sendLabel: 'Send',
         urgent: true,
@@ -2103,7 +2134,6 @@
   // personal/tree.json ({seed, creatures: {<write entry id>: {name, animal}}}) and state/citations.json.
   let growthDocs = { tree: {}, cites: {} };
 
-  const safeName = (n) => n.replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
   const today = () => new Date(new Date().toDateString());
   function dueInfo(d) {
     if (!d) return null;
@@ -2207,40 +2237,45 @@
     a.textContent = f.file.name;
     a.classList.remove('loading', 'ready');
   }
-  function fileLinks(e) {
-    return (e.files || []).map((n) => {
-      const p = `personal/${e.id}/${n}`;
-      const a = el('a', { href: '#', class: 'flink', onpointerdown: () => { fileBlob(p).catch(() => {}); }, onclick: async (ev) => {
-        ev.preventDefault();
-        const ready = blobs.ready(p);
-        if (ready && standalone()) return shareFile(ready, a);
-        if (ready) return void window.open(ready.url, '_blank');
-        const w = standalone() ? null : window.open('', '_blank');
-        a.classList.add('loading');
-        a.textContent = `${n} (loading…)`;
-        let f;
-        try {
-          f = await fileBlob(p);
-        } catch {
-          blobs.drop(p);
-          if (w) w.close();
-          a.classList.remove('loading');
-          a.textContent = `${n} (couldn't load: tap to retry)`;
-          return;
-        }
+  const fileLinks = (e) => (e.files || []).map((n) => fileLink(`personal/${e.id}/${n}`, n));
+  // Something Finbar sent with an answer or a request: a picture, or a link that opens the file.
+  function attachment(dir, name) {
+    if (ATTACHED_FILE.test(name)) return fileLink(`${dir}/${name}`, name.replace(ATTACHED_FILE, ''));
+    const img = el('img', { alt: '' });
+    fileUrl(`${dir}/${name}`).then((u) => { img.src = u; });
+    return img;
+  }
+  function fileLink(p, n) {
+    const a = el('a', { href: '#', class: 'flink', onpointerdown: () => { fileBlob(p).catch(() => {}); }, onclick: async (ev) => {
+      ev.preventDefault();
+      const ready = blobs.ready(p);
+      if (ready && standalone()) return shareFile(ready, a);
+      if (ready) return void window.open(ready.url, '_blank');
+      const w = standalone() ? null : window.open('', '_blank');
+      a.classList.add('loading');
+      a.textContent = `${n} (loading…)`;
+      let f;
+      try {
+        f = await fileBlob(p);
+      } catch {
+        blobs.drop(p);
+        if (w) w.close();
         a.classList.remove('loading');
-        if (w) {
-          w.location.href = f.url;
-          a.textContent = n;
-        } else if (standalone() && !(navigator.userActivation && !navigator.userActivation.isActive)) {
-          shareFile(f, a);
-        } else {
-          a.classList.add('ready');
-          a.textContent = `${n}: tap again to open`;
-        }
-      } }, n);
-      return a;
-    });
+        a.textContent = `${n} (couldn't load: tap to retry)`;
+        return;
+      }
+      a.classList.remove('loading');
+      if (w) {
+        w.location.href = f.url;
+        a.textContent = n;
+      } else if (standalone() && !(navigator.userActivation && !navigator.userActivation.isActive)) {
+        shareFile(f, a);
+      } else {
+        a.classList.add('ready');
+        a.textContent = `${n}: tap again to open`;
+      }
+    } }, n);
+    return a;
   }
 
   // `done_at` dates the tick for the growth tree. A Read entry needs a note before it is ticked done: ticking

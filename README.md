@@ -26,9 +26,10 @@ This repository holds code only. The items, figures and answers are in the priva
    that order and with the filter chosen there. Each item has:
    - its content: text with maths, figures, file excerpts, a provenance schematic, a quiz, a checklist;
    - **More detail**: ask what you want to know before answering. Enter sends, and you can paste,
-     drop or attach images. The agent's reply (text, figures) appears under your request; the page
+     drop or attach images and files. The agent's reply (text, figures) appears under your request; the page
      checks for it every 20 seconds;
-   - **Your answer**: pick an option and/or write your answer, with images if useful.
+   - **Your answer**: pick an option and/or write your answer. **+ image or file** attaches pictures or any file up to
+     25 MB, e.g. a PDF from the phone; the agent gets its path.
 4. **Research**, right of Issues, holds one page per topic with everything found out on it, to read at any time. The
    sessions write them (`loop research`, the data repo's README). A page links the entries it was made from, and at its
    top any entry posted on the topic that is not merged in yet; an entry links its research page.

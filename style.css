@@ -151,6 +151,7 @@ details.detail summary { cursor: pointer; font-weight: 600; color: var(--accent)
 .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
 .thumbs img { max-height: 120px; max-width: 160px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
 .thumb { position: relative; }
+.thumb.attfile { padding: 8px 26px 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .thumb .x { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--bad); color: #fff; padding: 0; line-height: 22px; }
 .status { font-size: 13px; color: var(--muted); min-height: 1em; }
 
@@ -678,9 +679,11 @@ details.addlink .newentry input { font: inherit; padding: 6px 8px; border-radius
 .mb-status[data-state=failed] { color: var(--bad); }
 
 /* A reply that did not reach GitHub after its retries (app.js sendFailed): shown on every page until dismissed. */
-.sendfail { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; width: min(92vw, 560px); box-sizing: border-box;
+.sendfail, .sendwait { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; width: min(92vw, 560px); box-sizing: border-box;
   display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; border-radius: 10px;
   background: var(--bad); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+/* A file on its way to GitHub (app.js sendAtOnce). */
+.sendwait { top: auto; bottom: 12px; background: #1c2536; overflow-wrap: anywhere; }
 .sendfail span { flex: 1; }
 .sendfail a, .sendfail button.link { color: #fff; font-weight: 600; white-space: nowrap; }
 .agents .aclass { margin: 6px 0; }
