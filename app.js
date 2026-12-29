@@ -462,7 +462,19 @@
   // Two tabs: Questions, and Review for every review entry (the index's content and pr sections).
   const SECTIONS = [['question', 'Questions'], ['review', 'Review']];
   const tabOf = (s) => (s === 'content' || s === 'pr' ? 'review' : s);
-  const filterOf = (tab) => safeGet(`loop.filter.${tab}`) || 'all';
+  // Filters inside a tab, the chosen one kept per tab on this device; an item can match several (a ready entry that
+  // blocks is under Blocking and Ready).
+  const FILTERS = {
+    blocking: ['Blocking', (x) => x.blocking_now],
+    soon: ['Soon blocking', (x) => x.soon_blocking],
+    'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
+    ready: ['Ready', (x) => x.stage === 'ready'],
+    prs: ['PRs', (x) => hasPR(x)],
+    collab: ['Collab', (x) => !!x.collab],
+    all: ['All', () => true],
+  };
+  const TAB_FILTERS = { question: ['blocking', 'soon', 'all'], review: ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] };
+  const filterOf = (tab) => { const f = safeGet(`loop.filter.${tab}`); return TAB_FILTERS[tab].includes(f) ? f : 'all'; };
 
   function age(iso) {
     const h = (Date.now() - Date.parse(iso)) / 3.6e6;
@@ -946,18 +958,8 @@
     barBoard = { tab, half };
     backTo = half === 'now' ? { hash: `#/list/${tab}`, label } : { hash: `#/list/${tab}/${half}`, label: `${label}: ${HALF_NAMES[half]}` };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
-    // Filters inside a tab; an item can match several (a ready entry that blocks is under Blocking and Ready).
-    const FILTERS = {
-      blocking: ['Blocking', (x) => x.blocking_now],
-      soon: ['Soon blocking', (x) => x.soon_blocking],
-      'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
-      ready: ['Ready', (x) => x.stage === 'ready'],
-      prs: ['PRs', hasPR],
-      collab: ['Collab', (x) => !!x.collab],
-      all: ['All', () => true],
-    };
-    const names = tab === 'review' ? ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] : ['blocking', 'soon', 'all'];
-    const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
+    const names = TAB_FILTERS[tab];
+    const filter = filterOf(tab);
     const sw = el('div', { class: 'switch wrap' }, names.map((f) =>
       el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab, half); } },
         `${FILTERS[f][0]} (${here[tab].filter(FILTERS[f][1]).length})`)));
@@ -970,15 +972,15 @@
             : 'Nothing here.'));
     }
     const cards = (rows) => rows.map((it) => card(it, () => showList(tab, half, { local: true })));
-    const topics = tab === 'review' && byTopic();
+    const topics = byTopic(tab);
     if (topics) {
       topicGroups(shown).forEach(([name, rows]) => list.append(
         el('h3', { class: 'topic' }, name, el('span', { class: 'n' }, String(rows.length))), ...cards(rows)));
     } else list.append(...cards(shown));
-    const view = tab !== 'review' ? null : el('div', { class: 'switch view', role: 'group', 'aria-label': 'Order of the entries' },
+    const view = el('div', { class: 'switch view', role: 'group', 'aria-label': 'Order of the entries' },
       [['priority', 'By priority'], ['topic', 'By topic']].map(([v, text]) => el('button', {
         class: (v === 'topic') === topics ? 'on' : '', 'aria-pressed': String((v === 'topic') === topics),
-        onclick: () => { safeSet(VIEW_KEY, v); showList(tab, half, { local: true }); },
+        onclick: () => { safeSet(`loop.view.${tab}`, v); showList(tab, half, { local: true }); },
       }, text)));
     pairDrag(list);
     main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups, sendingGroups), sw, view, list, historyBox(tab),
@@ -1074,11 +1076,11 @@
   const byRole = (a, b) => !!a.ai_review - !!b.ai_review
     || H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
 
-  // The Review tab's topic view: one heading per project, kept on this device. An entry's project is what its title
+  // A tab's topic view: one heading per project, chosen per tab and kept on this device. An entry's project is what its title
   // starts with ("CA #994: ..." is CA), or its PR's repo when the title names none. A name that starts with another
-  // one's words belongs to it ("CUFLynx release" to CUFLynx).
-  const VIEW_KEY = 'loop.view.review';
-  const byTopic = () => safeGet(VIEW_KEY) === 'topic';
+  // one's words belongs to it ("CUFLynx release" to CUFLynx). The names come from the review entries: a question whose title
+  // starts with anything else is under Other.
+  const byTopic = (tab) => safeGet(`loop.view.${tab}`) === 'topic';
   const NO_TOPIC = 'Other';
   const TOPIC_ALIAS = { 'circulatory autogen': 'ca', libcuflynx: 'ca', cam: 'physiome-modules' };
   const topicKey = (name) => { const k = name.replace(/[_\s]+/g, ' ').trim().toLowerCase(); return TOPIC_ALIAS[k] || k; };
@@ -1117,16 +1119,19 @@
   // The open items that pass `keep`, in board order, for Next.
   function boardOrder(keep) {
     const tabRows = (k) => index.items.filter((x) => sectionOf(x) === k && keep(x)).sort(byRole);
-    return SECTIONS.flatMap(([k]) => k === 'review' && byTopic() ? topicGroups(tabRows(k)).flatMap(([, g]) => g) : tabRows(k));
+    return SECTIONS.flatMap(([k]) => byTopic(k) ? topicGroups(tabRows(k)).flatMap(([, g]) => g) : tabRows(k));
   }
   function nextAfter(id) {
     const row = index.items.find((x) => x.id === id);
-    // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending).
-    const from = backTo && backTo.hash.startsWith('#/list/') ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
-    const list = boardOrder((x) => !row || halfOf(x) === from);
-    const k = list.findIndex((x) => x.id === id);
-    const rest = list.slice(k + 1).concat(list.slice(0, Math.max(k, 0))).filter((x) => x.id !== id);
-    return { next: rest[0] || null, pos: k >= 0 ? k + 1 : null, total: list.length };
+    // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending) and, opened
+    // from a tab, in what each tab's filter shows. An item that is no longer listed still holds its place in the order.
+    const listed = backTo && backTo.hash.startsWith('#/list/');
+    const from = listed ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
+    const shows = (x) => (!row || halfOf(x) === from) && (!listed || FILTERS[filterOf(sectionOf(x))][1](x));
+    const order = boardOrder((x) => x.id === id || shows(x));
+    const k = order.findIndex((x) => x.id === id);
+    const list = order.filter(shows);
+    return { next: order[k + 1] || (k > 0 ? order[0] : null), pos: list.findIndex((x) => x.id === id) + 1 || null, total: list.length };
   }
   // Where an item page's back links go: the last view shown that is not an item (a board tab, Permission, Status, Manual,
   // the Tree), set by route() and showList(). An item opened straight from a link goes back to its own board tab.

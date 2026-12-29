@@ -892,11 +892,13 @@ def check_ai_review(browser, base, loop_bin, tmp, vp, label, shots, failures):
 
 
 def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
-    """T-2532: the Review tab by topic: a heading per project, the highest total first, priority order inside, kept on reload."""
+    """T-2532: Review and Questions by topic: a heading per project, the highest total first, priority order inside, kept on reload."""
     (tmp / 'topic').mkdir()
     repo = make_fixture(loop_bin, tmp / 'topic', None)
-    for f in (repo / 'items').glob('[CR]-*'):      # only this check's reviews
+    for f in (repo / 'items').glob('[CQR]-*'):      # only this check's entries
         loop(loop_bin, repo, 'close', f.name, '--reason', 'not in this check')
+    asked = [loop(loop_bin, repo, 'post', 'question', t, '--from', 'LOOP', '--importance', i).strip().split()[0] for t, i in (
+        ('Alpha: which step?', 'high'), ('CA #7: which solver?', 'med'), ('Go on: with what?', 'med'), ('CA mesh: how fine?', 'med'))]
     def post(title, imp, *more, pr=None):
         link = ('--link', f'https://github.com/org/{pr}/pull/{abs(hash(title)) % 900 + 1}') if pr else ()
         return loop(loop_bin, repo, 'post', 'review', title, '--from', 'LOOP', '--importance', imp, *link, *more).strip().split()[0]
@@ -931,13 +933,99 @@ def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector(f'.item-head .id >> text={ca[0]}')
     check(page, solo in page.locator('a.next').first.inner_text(), 'Topic view: Next goes on to the next heading', failures)
     page.goto(base + '#/list/question')
-    page.locator('.switch').first.wait_for()
-    check(page, page.locator('.switch.view, .cards .topic').count() == 0, 'Topic view: Questions has no topics', failures)
+    page.locator(f'.card[data-id="{asked[0]}"]').wait_for()
+    check(page, rows() == asked, f'Topic view: Questions keeps its own order, by priority at first {rows()}', failures)
+    page.locator('.switch.view button', has_text='By topic').click()
+    page.locator('.cards .topic').first.wait_for()
+    want_q = ['CA 2', asked[1], asked[3], 'Alpha 1', asked[0], 'Other 1', asked[2]]
+    check(page, rows() == want_q, f'Topic view: questions by project, one with no known project under Other {rows()}', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-topic-view-questions.png')
+    page.reload()
+    page.locator('.cards .topic').first.wait_for()
+    check(page, rows() == want_q, f'Topic view: Questions kept after a reload {rows()}', failures)
     page.goto(base + '#/list/review')
     page.locator('.switch.view button', has_text='By priority').click()
     page.locator('.cards .topic').first.wait_for(state='detached')
     check(page, rows() == by_priority, f'Topic view: back to priority order {rows()}', failures)
     check(page, not errors, f'Topic view: no page errors {errors}', failures)
+    ctx.close()
+
+
+def check_next_filter(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-2537: Next and "n of m" follow the filter chosen in the tab the entry was opened from, by priority and by topic;
+    an entry set aside while it is open keeps its place; one opened from a link has no filter."""
+    (tmp / 'next-filter').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'next-filter', None)
+    for f in (repo / 'items').glob('[CQR]-*'):      # only this check's reviews
+        loop(loop_bin, repo, 'close', f.name, '--reason', 'not in this check')
+    def post(title, stage):
+        return loop(loop_bin, repo, 'post', 'review', title, '--from', 'LOOP', '--importance', 'med', '--stage', stage,
+                    '--link', 'https://example.org/run').strip().split()[0]
+    a, b, c, d, e = [post(f'{t}: entry', s) for t, s in (('Alpha', 'in-progress'), ('Beta', 'ready'), ('Beta', 'in-progress'),
+                                                         ('Alpha', 'in-progress'), ('Alpha', 'ready'))]
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    listed = lambda: page.locator('.cards .card').evaluate_all('els => els.map((e) => e.dataset.id)')
+    shown = lambda i: page.wait_for_selector(f'.item-head .id >> text={i}')
+    nxt = lambda: page.locator('.item-head a.next')
+    def walk(start):                    # the entries Next opens from `start`, until it is back there
+        page.locator(f'.card[data-id="{start}"] .title').click()
+        shown(start)
+        seen, pos = [start], [page.locator('.item-head .pos').inner_text()]
+        while nxt().count() and len(seen) < 7:
+            i = nxt().get_attribute('href').split('/')[-1]
+            if i == start:
+                break
+            nxt().click()
+            shown(i)
+            seen.append(i)
+            pos.append(page.locator('.item-head .pos').inner_text())
+        return seen, pos
+    for view in ('By priority', 'By topic'):
+        page.goto(base + '#/list/review')
+        page.evaluate('window.LoopApp.route()')
+        page.locator('.switch.view button', has_text=view).click()
+        page.locator('.switch:not(.view) button', has_text='In progress').click()
+        page.locator(f'.card[data-id="{b}"]').wait_for(state='detached')
+        want = listed()
+        seen, pos = walk(want[0])
+        check(page, want == ([a, d, c] if view == 'By topic' else [a, c, d]) and seen == want and pos == ['1 of 3', '2 of 3', '3 of 3'],
+              f'Next, {view}, In progress: opens the listed entries in order {want} {seen} {pos}', failures)
+    page.goto(base + '#/list/review')
+    page.locator('.switch.view button', has_text='By priority').click()
+    page.locator('.cards .topic').first.wait_for(state='detached')
+    want = listed()
+    page.locator(f'.card[data-id="{want[1]}"] .title').click()
+    shown(want[1])
+    page.locator('.item-head .laterbtn', has_text='Later').click()
+    page.wait_for_selector('.item-head .laterbtn.on >> text=Move to Now')
+    page.evaluate('window.LoopApp.route()')
+    page.locator('.item-head .pos').wait_for(state='detached')
+    check(page, want[2] in nxt().inner_text(), f'Next: an entry set aside goes on to the one after it {want}', failures)
+    page.goto('about:blank')
+    page.goto(base + f'#/item/{b}')
+    shown(b)
+    check(page, page.locator('.item-head .pos').inner_text().endswith('of 4'), 'Next: opened from a link, no filter applies', failures)
+    # Questions: its own filter and order, whatever Review's are.
+    q = [loop(loop_bin, repo, 'post', 'question', f'{t}: which one?', '--from', 's', '--importance', 'med',
+              *(('--blocking', '--holds-up', 'the run') if blocks else ())).strip().split()[0]
+         for t, blocks in (('Alpha', True), ('Beta', True), ('Alpha', False), ('Alpha', True))]
+    page.goto(base + '#/list/question')
+    page.locator('#refresh').click()
+    page.locator(f'.card[data-id="{q[3]}"]').wait_for()
+    page.locator('.switch.view button', has_text='By topic').click()
+    page.locator('.switch:not(.view) button', has_text='Blocking').first.click()
+    page.locator(f'.card[data-id="{q[2]}"]').wait_for(state='detached')
+    want = listed()
+    seen, pos = walk(want[0])
+    check(page, want == [q[0], q[3], q[1]] and seen[:3] == want and [x.split()[0] for x in pos[:3]] == ['1', '2', '3'],
+          f'Next, Questions by topic, Blocking: opens the listed questions in order {want} {seen} {pos}', failures)
+    check(page, not errors, f'Next with a filter: no page errors {errors}', failures)
     ctx.close()
 
 
@@ -3660,6 +3748,7 @@ def run(loop_bin, graph, shots):
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_ai_review(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_topic_view(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_next_filter(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_attach_files(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
