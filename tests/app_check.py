@@ -941,6 +941,91 @@ def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_attach_files(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-2680 (Finbar, Q-0823): an answer takes any file, e.g. a PDF from a phone. It survives a redraw, a failed send gives
+    it back, a too big one is refused, and it lands beside the answer, where the ledger reads its path."""
+    d = tmp / 'attach'
+    d.mkdir()
+    repo = make_fixture(loop_bin, d, None)
+    pdf = b'%PDF-1.4\n' + bytes(range(256)) * 1200 + b'%%EOF'
+    (d / 'Guth 1990 (final).pdf').write_bytes(pdf)
+    (d / 'fits.json').write_text('{"choice": "Large step"}')
+    (d / 'huge.pdf').write_bytes(b'0' * 25_100_000)
+    fail, fake = {'n': 0}, fake_github(repo)
+
+    def handle(route):
+        if route.request.method == 'PUT' and '/contents/answers/' in route.request.url:
+            if fail['n'] > 0:
+                fail['n'] -= 1
+                return route.fulfill(status=500, body='{}')
+        return fake(route)
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.add_init_script("""(() => {
+      const f = window.fetch;
+      window.fetch = (u, o) => window.__slowPut && o && o.method === 'PUT' ? new Promise((r) => setTimeout(r, 1200)).then(() => f(u, o)) : f(u, o);
+    })()""")
+    ctx.route('https://api.github.com/**', handle)
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/item/Q-0001')
+    page.wait_for_selector('.item-head .id >> text=Q-0001')
+    box = page.locator('section.answer .composer')
+    thumbs = lambda: [t.replace('\u00d7', '').strip() for t in box.locator('.thumb').all_inner_texts()]
+    check(page, box.locator('input[type=file]').get_attribute('accept') is None, 'Attach: the picker offers every file', failures)
+    box.locator('input[type=file]').set_input_files(str(d / 'huge.pdf'))
+    page.wait_for_selector('section.answer .composer .status >> text=Not attached: huge.pdf is 25.1 MB')
+    check(page, thumbs() == [], f'Attach: a file over the limit is refused with its size {thumbs()}', failures)
+    box.locator('input[type=file]').set_input_files([str(d / 'Guth 1990 (final).pdf'), str(d / 'fits.json')])
+    page.wait_for_selector('.thumb.attfile >> text=fits.json')
+    want = ['Guth 1990 (final).pdf \u00b7 0.3 MB', 'fits.json \u00b7 1 kB']
+    check(page, thumbs() == want, f'Attach: the files show by name and size {thumbs()}', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Attach: no sideways scroll', failures)
+    if shots:
+        box.scroll_into_view_if_needed()
+        page.screenshot(path=f'{shots}/{label}-attach.png')
+    page.evaluate("window.__old = document.querySelector('section.answer .composer'); window.LoopApp.route()")
+    page.wait_for_function("!window.__old.isConnected && document.querySelector('section.answer .composer')")
+    check(page, thumbs() == want, f'Attach: kept when the page is drawn again {thumbs()}', failures)
+    # The picker was opened before a redraw: what it returns goes to the box now on the page.
+    page.evaluate("""() => { const t = new DataTransfer(); t.items.add(new File(['late'], 'late.txt', { type: 'text/plain' }));
+      const i = window.__old.querySelector('input[type=file]'); i.files = t.files; i.dispatchEvent(new Event('change')); }""")
+    page.wait_for_selector('section.answer .thumb.attfile >> text=late.txt')
+    page.locator('.thumb.attfile', has_text='late.txt').locator('.x').click()
+    check(page, thumbs() == want, f'Attach: a file is removed with its cross {thumbs()}', failures)
+
+    fail['n'] = 3
+    box.locator('button.primary').click()
+    page.wait_for_selector('.sendfail', timeout=15000)
+    page.wait_for_selector('.thumb.attfile >> text=Guth')
+    check(page, thumbs() == want and page.locator('.sendwait').count() == 0, f'Attach: a failed send gives the files back {thumbs()}', failures)
+    page.locator('.sendfail button').click()
+
+    page.evaluate('window.__slowPut = true')
+    box.locator('button.primary').click()
+    page.wait_for_selector('.sendwait >> text=Guth 1990 (final).pdf (0.3 MB)')
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-attach-sending.png')
+    page.locator('.sendwait').wait_for(state='detached', timeout=15000)
+    page.evaluate('window.__slowPut = false')
+    ans = [json.loads(p.read_text()) for p in (repo / 'answers/Q-0001').glob('*Z-???.json')]
+    names = ans[0]['images'] if len(ans) == 1 else []
+    check(page, len(names) == 2 and names[0].endswith('-0-Guth_1990_final_.pdf') and names[1].endswith('-1-fits.json.txt'),
+          f'Attach: one answer names both files, a .json one as text {names}', failures)
+    check(page, bool(names) and (repo / 'answers/Q-0001' / names[0]).read_bytes() == pdf, 'Attach: the PDF lands unchanged', failures)
+    check(page, bool(names) and names[0] in loop(loop_bin, repo, 'show', 'Q-0001'), 'Attach: loop show names it', failures)
+    page.evaluate('window.LoopApp.route()')
+    link = page.locator('.given .thumbs a.flink').first
+    link.wait_for()
+    check(page, link.inner_text() == 'Guth_1990_final_.pdf' and thumbs() == [], 'Attach: the sent answer links to the file, and the box is empty', failures)
+    if shots:
+        link.scroll_into_view_if_needed()
+        page.screenshot(path=f'{shots}/{label}-attach-sent.png')
+    check(page, not errors, f'Attach: no page errors {errors}', failures)
+    ctx.close()
+
+
 def png(w, h):
     """A blank w x h RGB PNG."""
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
@@ -3575,6 +3660,7 @@ def run(loop_bin, graph, shots):
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_ai_review(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_topic_view(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_attach_files(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
