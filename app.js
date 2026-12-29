@@ -425,7 +425,19 @@
   // Two tabs: Questions, and Review for every review entry (the index's content and pr sections).
   const SECTIONS = [['question', 'Questions'], ['review', 'Review']];
   const tabOf = (s) => (s === 'content' || s === 'pr' ? 'review' : s);
-  const filterOf = (tab) => safeGet(`loop.filter.${tab}`) || 'all';
+  // Filters inside a tab, the chosen one kept per tab on this device; an item can match several (a ready entry that
+  // blocks is under Blocking and Ready).
+  const FILTERS = {
+    blocking: ['Blocking', (x) => x.blocking_now],
+    soon: ['Soon blocking', (x) => x.soon_blocking],
+    'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
+    ready: ['Ready', (x) => x.stage === 'ready'],
+    prs: ['PRs', (x) => hasPR(x)],
+    collab: ['Collab', (x) => !!x.collab],
+    all: ['All', () => true],
+  };
+  const TAB_FILTERS = { question: ['blocking', 'soon', 'all'], review: ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] };
+  const filterOf = (tab) => { const f = safeGet(`loop.filter.${tab}`); return TAB_FILTERS[tab].includes(f) ? f : 'all'; };
 
   function age(iso) {
     const h = (Date.now() - Date.parse(iso)) / 3.6e6;
@@ -909,18 +921,8 @@
     barBoard = { tab, half };
     backTo = half === 'now' ? { hash: `#/list/${tab}`, label } : { hash: `#/list/${tab}/${half}`, label: `${label}: ${HALF_NAMES[half]}` };
     const tabs = boardTabs(tab, groups, waiting ? waiting.n : 0);
-    // Filters inside a tab; an item can match several (a ready entry that blocks is under Blocking and Ready).
-    const FILTERS = {
-      blocking: ['Blocking', (x) => x.blocking_now],
-      soon: ['Soon blocking', (x) => x.soon_blocking],
-      'in-progress': ['In progress', (x) => x.stage === 'in-progress'],
-      ready: ['Ready', (x) => x.stage === 'ready'],
-      prs: ['PRs', hasPR],
-      collab: ['Collab', (x) => !!x.collab],
-      all: ['All', () => true],
-    };
-    const names = tab === 'review' ? ['blocking', 'soon', 'in-progress', 'ready', 'prs', 'collab', 'all'] : ['blocking', 'soon', 'all'];
-    const filter = names.includes(filterOf(tab)) ? filterOf(tab) : 'all';
+    const names = TAB_FILTERS[tab];
+    const filter = filterOf(tab);
     const sw = el('div', { class: 'switch wrap' }, names.map((f) =>
       el('button', { class: f === filter ? 'on' : '', onclick: () => { safeSet(`loop.filter.${tab}`, f); showList(tab, half); } },
         `${FILTERS[f][0]} (${here[tab].filter(FILTERS[f][1]).length})`)));
@@ -1084,12 +1086,15 @@
   }
   function nextAfter(id) {
     const row = index.items.find((x) => x.id === id);
-    // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending).
-    const from = backTo && backTo.hash.startsWith('#/list/') ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
-    const list = boardOrder((x) => !row || halfOf(x) === from);
-    const k = list.findIndex((x) => x.id === id);
-    const rest = list.slice(k + 1).concat(list.slice(0, Math.max(k, 0))).filter((x) => x.id !== id);
-    return { next: rest[0] || null, pos: k >= 0 ? k + 1 : null, total: list.length };
+    // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending) and, opened
+    // from a tab, in what each tab's filter shows. An item that is no longer listed still holds its place in the order.
+    const listed = backTo && backTo.hash.startsWith('#/list/');
+    const from = listed ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
+    const shows = (x) => (!row || halfOf(x) === from) && (!listed || FILTERS[filterOf(sectionOf(x))][1](x));
+    const order = boardOrder((x) => x.id === id || shows(x));
+    const k = order.findIndex((x) => x.id === id);
+    const list = order.filter(shows);
+    return { next: order[k + 1] || (k > 0 ? order[0] : null), pos: list.findIndex((x) => x.id === id) + 1 || null, total: list.length };
   }
   // Where an item page's back links go: the last view shown that is not an item (a board tab, Permission, Status, Manual,
   // the Tree), set by route() and showList(). An item opened straight from a link goes back to its own board tab.

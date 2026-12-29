@@ -941,6 +941,69 @@ def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_next_filter(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-2537: Next and "n of m" follow the filter chosen in the tab the entry was opened from, by priority and by topic;
+    an entry set aside while it is open keeps its place; one opened from a link has no filter."""
+    (tmp / 'next-filter').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'next-filter', None)
+    for f in (repo / 'items').glob('[CQR]-*'):      # only this check's reviews
+        loop(loop_bin, repo, 'close', f.name, '--reason', 'not in this check')
+    def post(title, stage):
+        return loop(loop_bin, repo, 'post', 'review', title, '--from', 'LOOP', '--importance', 'med', '--stage', stage,
+                    '--link', 'https://example.org/run').strip().split()[0]
+    a, b, c, d, e = [post(f'{t}: entry', s) for t, s in (('Alpha', 'in-progress'), ('Beta', 'ready'), ('Beta', 'in-progress'),
+                                                         ('Alpha', 'in-progress'), ('Alpha', 'ready'))]
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    listed = lambda: page.locator('.cards .card').evaluate_all('els => els.map((e) => e.dataset.id)')
+    shown = lambda i: page.wait_for_selector(f'.item-head .id >> text={i}')
+    nxt = lambda: page.locator('.item-head a.next')
+    def walk(start):                    # the entries Next opens from `start`, until it is back there
+        page.locator(f'.card[data-id="{start}"] .title').click()
+        shown(start)
+        seen, pos = [start], [page.locator('.item-head .pos').inner_text()]
+        while nxt().count() and len(seen) < 7:
+            i = nxt().get_attribute('href').split('/')[-1]
+            if i == start:
+                break
+            nxt().click()
+            shown(i)
+            seen.append(i)
+            pos.append(page.locator('.item-head .pos').inner_text())
+        return seen, pos
+    for view in ('By priority', 'By topic'):
+        page.goto(base + '#/list/review')
+        page.evaluate('window.LoopApp.route()')
+        page.locator('.switch.view button', has_text=view).click()
+        page.locator('.switch:not(.view) button', has_text='In progress').click()
+        page.locator(f'.card[data-id="{b}"]').wait_for(state='detached')
+        want = listed()
+        seen, pos = walk(want[0])
+        check(page, want == ([a, d, c] if view == 'By topic' else [a, c, d]) and seen == want and pos == ['1 of 3', '2 of 3', '3 of 3'],
+              f'Next, {view}, In progress: opens the listed entries in order {want} {seen} {pos}', failures)
+    page.goto(base + '#/list/review')
+    page.locator('.switch.view button', has_text='By priority').click()
+    page.locator('.cards .topic').first.wait_for(state='detached')
+    want = listed()
+    page.locator(f'.card[data-id="{want[1]}"] .title').click()
+    shown(want[1])
+    page.locator('.item-head .laterbtn', has_text='Later').click()
+    page.wait_for_selector('.item-head .laterbtn.on >> text=Move to Now')
+    page.evaluate('window.LoopApp.route()')
+    page.locator('.item-head .pos').wait_for(state='detached')
+    check(page, want[2] in nxt().inner_text(), f'Next: an entry set aside goes on to the one after it {want}', failures)
+    page.goto('about:blank')
+    page.goto(base + f'#/item/{b}')
+    shown(b)
+    check(page, page.locator('.item-head .pos').inner_text().endswith('of 4'), 'Next: opened from a link, no filter applies', failures)
+    check(page, not errors, f'Next with a filter: no page errors {errors}', failures)
+    ctx.close()
+
+
 def png(w, h):
     """A blank w x h RGB PNG."""
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
@@ -3575,6 +3638,7 @@ def run(loop_bin, graph, shots):
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_ai_review(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_topic_view(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_next_filter(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
