@@ -219,7 +219,7 @@
   // ------------------------------------------------------------ images and files from the reader
 
   const MAX_FILE = 25e6;               // bytes; GitHub takes the file base64-coded, a third larger
-  const megabytes = (n) => `${n < 1e5 ? (n / 1e6).toFixed(2) : (n / 1e6).toFixed(1)} MB`;
+  const megabytes = (n) => (n < 1e5 ? `${Math.max(1, Math.round(n / 1000))} kB` : `${(n / 1e6).toFixed(1)} MB`);
   async function toImage(file) {
     const MAX = 1600;
     let bmp;
@@ -387,7 +387,7 @@
     const status = el('div', { class: 'status' });
     const pick = el('input', { type: 'file', multiple: true, hidden: true });
     att.paint = (note = '') => {
-      thumbs.replaceChildren(...att.list.map((im) => el('span', { class: im.name ? 'thumb file' : 'thumb' },
+      thumbs.replaceChildren(...att.list.map((im) => el('span', { class: im.name ? 'thumb attfile' : 'thumb' },
         im.name ? `${im.name} · ${megabytes(im.bytes.length)}` : el('img', { src: im.url || (im.url = URL.createObjectURL(im.file)), alt: '' }),
         el('button', { class: 'x', title: 'remove', 'aria-label': 'Remove', onclick: () => { att.list = att.list.filter((x) => x !== im); att.paint(); } }, '×'))));
       status.textContent = note;

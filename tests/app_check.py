@@ -978,8 +978,8 @@ def check_attach_files(browser, base, loop_bin, tmp, vp, label, shots, failures)
     page.wait_for_selector('section.answer .composer .status >> text=Not attached: huge.pdf is 25.1 MB')
     check(page, thumbs() == [], f'Attach: a file over the limit is refused with its size {thumbs()}', failures)
     box.locator('input[type=file]').set_input_files([str(d / 'Guth 1990 (final).pdf'), str(d / 'fits.json')])
-    page.wait_for_selector('.thumb.file >> text=fits.json')
-    want = ['Guth 1990 (final).pdf \u00b7 0.3 MB', 'fits.json \u00b7 0.00 MB']
+    page.wait_for_selector('.thumb.attfile >> text=fits.json')
+    want = ['Guth 1990 (final).pdf \u00b7 0.3 MB', 'fits.json \u00b7 1 kB']
     check(page, thumbs() == want, f'Attach: the files show by name and size {thumbs()}', failures)
     check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Attach: no sideways scroll', failures)
     if shots:
@@ -991,14 +991,14 @@ def check_attach_files(browser, base, loop_bin, tmp, vp, label, shots, failures)
     # The picker was opened before a redraw: what it returns goes to the box now on the page.
     page.evaluate("""() => { const t = new DataTransfer(); t.items.add(new File(['late'], 'late.txt', { type: 'text/plain' }));
       const i = window.__old.querySelector('input[type=file]'); i.files = t.files; i.dispatchEvent(new Event('change')); }""")
-    page.wait_for_selector('section.answer .thumb.file >> text=late.txt')
-    page.locator('.thumb.file', has_text='late.txt').locator('.x').click()
+    page.wait_for_selector('section.answer .thumb.attfile >> text=late.txt')
+    page.locator('.thumb.attfile', has_text='late.txt').locator('.x').click()
     check(page, thumbs() == want, f'Attach: a file is removed with its cross {thumbs()}', failures)
 
     fail['n'] = 3
     box.locator('button.primary').click()
     page.wait_for_selector('.sendfail', timeout=15000)
-    page.wait_for_selector('.thumb.file >> text=Guth')
+    page.wait_for_selector('.thumb.attfile >> text=Guth')
     check(page, thumbs() == want and page.locator('.sendwait').count() == 0, f'Attach: a failed send gives the files back {thumbs()}', failures)
     page.locator('.sendfail button').click()
 
