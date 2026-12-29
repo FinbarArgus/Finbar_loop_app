@@ -932,9 +932,19 @@
           : half === 'sending' ? 'Nothing waiting on an agent. What you send on an item waits here until its agent responds.'
             : 'Nothing here.'));
     }
-    shown.forEach((it) => list.append(card(it, () => showList(tab, half, { local: true }))));
+    const cards = (rows) => rows.map((it) => card(it, () => showList(tab, half, { local: true })));
+    const topics = tab === 'review' && byTopic();
+    if (topics) {
+      topicGroups(shown).forEach(([name, rows]) => list.append(
+        el('h3', { class: 'topic' }, name, el('span', { class: 'n' }, String(rows.length))), ...cards(rows)));
+    } else list.append(...cards(shown));
+    const view = tab !== 'review' ? null : el('div', { class: 'switch view', role: 'group', 'aria-label': 'Order of the entries' },
+      [['priority', 'By priority'], ['topic', 'By topic']].map(([v, text]) => el('button', {
+        class: (v === 'topic') === topics ? 'on' : '', 'aria-pressed': String((v === 'topic') === topics),
+        onclick: () => { safeSet(VIEW_KEY, v); showList(tab, half, { local: true }); },
+      }, text)));
     pairDrag(list);
-    main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups, sendingGroups), sw, list, historyBox(tab),
+    main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups, sendingGroups), sw, view, list, historyBox(tab),
       el('p', { class: 'foot' }, `Updated ${new Date(index.generated).toLocaleString()}`));
     setPoll(async () => {
       const before = index.generated + tree.paths.size;
@@ -1026,17 +1036,57 @@
   // (the item's importance, blocking, ...). The sort is stable, so the index's order holds within a role.
   const byRole = (a, b) => !!a.ai_review - !!b.ai_review
     || H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
-  // Open items in board order, for Next.
-  function boardOrder() {
-    const order = SECTIONS.map(([k]) => k);
-    return index.items.filter((x) => order.includes(sectionOf(x)))
-      .sort((a, b) => order.indexOf(sectionOf(a)) - order.indexOf(sectionOf(b)) || byRole(a, b));
+
+  // The Review tab's topic view: one heading per project, kept on this device. An entry's project is what its title
+  // starts with ("CA #994: ..." is CA), or its PR's repo when the title names none. A name that starts with another
+  // one's words belongs to it ("CUFLynx release" to CUFLynx).
+  const VIEW_KEY = 'loop.view.review';
+  const byTopic = () => safeGet(VIEW_KEY) === 'topic';
+  const NO_TOPIC = 'Other';
+  const TOPIC_ALIAS = { 'circulatory autogen': 'ca', libcuflynx: 'ca', cam: 'physiome-modules' };
+  const topicKey = (name) => { const k = name.replace(/[_\s]+/g, ' ').trim().toLowerCase(); return TOPIC_ALIAS[k] || k; };
+  const titleTopic = (it) => ((/^([^:]{1,60}):\s/.exec(it.title) || [])[1] || '').replace(/\s*[#(].*/, '').trim();
+  const repoTopics = (it) => (it.links || []).map((l) => (/github\.com\/[^/]+\/([^/]+)/.exec(l) || [])[1]).filter(Boolean);
+  let topicNames = { of: null };        // the index's topics {key: {spelling: times used}}, read once per index
+  function topicOf(it) {
+    if (topicNames.of !== index) {
+      const names = new Map();
+      const add = (name, n) => {
+        const k = topicKey(name);
+        if (!k) return;
+        if (!names.has(k)) names.set(k, new Map());
+        if (!(name.toLowerCase() in TOPIC_ALIAS)) names.get(k).set(name, (names.get(k).get(name) || 0) + n);
+      };
+      index.items.filter((x) => x.kind !== 'question').forEach((x) => { add(titleTopic(x), 1); repoTopics(x).forEach((r) => add(r, 0)); });
+      topicNames = { of: index, names };
+    }
+    const { names } = topicNames;
+    const words = topicKey(titleTopic(it) || repoTopics(it)[0] || '').split(' ');
+    const key = words.map((_, i) => topicKey(words.slice(0, i + 1).join(' '))).find((k) => names.has(k));
+    if (!key) return NO_TOPIC;
+    const spelt = [...names.get(key)].sort((a, b) => b[1] - a[1])[0];
+    return spelt ? spelt[0] : key;
+  }
+  // Entries in priority order, as [topic, its entries]: the topic with the highest total first (high 3, med 2, low 1,
+  // not yet ready to review 0), equal ones in the order of their first entries.
+  const TOPIC_WEIGHT = { high: 3, med: 2, low: 1 };
+  function topicGroups(rows) {
+    const groups = new Map();
+    rows.forEach((it) => { const t = topicOf(it); groups.set(t, [...(groups.get(t) || []), it]); });
+    const total = (g) => g.reduce((n, it) => n + (it.ai_review ? 0 : TOPIC_WEIGHT[it.importance] || 0), 0);
+    return [...groups].sort((a, b) => total(b[1]) - total(a[1]));
+  }
+
+  // The open items that pass `keep`, in board order, for Next.
+  function boardOrder(keep) {
+    const tabRows = (k) => index.items.filter((x) => sectionOf(x) === k && keep(x)).sort(byRole);
+    return SECTIONS.flatMap(([k]) => k === 'review' && byTopic() ? topicGroups(tabRows(k)).flatMap(([, g]) => g) : tabRows(k));
   }
   function nextAfter(id) {
     const row = index.items.find((x) => x.id === id);
     // Next stays in the half the item was opened from (after a send from Now, the item itself is in Sending).
     const from = backTo && backTo.hash.startsWith('#/list/') ? backTo.hash.split('/')[3] || 'now' : row && halfOf(row);
-    const list = boardOrder().filter((x) => !row || halfOf(x) === from);
+    const list = boardOrder((x) => !row || halfOf(x) === from);
     const k = list.findIndex((x) => x.id === id);
     const rest = list.slice(k + 1).concat(list.slice(0, Math.max(k, 0))).filter((x) => x.id !== id);
     return { next: rest[0] || null, pos: k >= 0 ? k + 1 : null, total: list.length };

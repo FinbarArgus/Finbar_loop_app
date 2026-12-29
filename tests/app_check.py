@@ -891,6 +891,56 @@ def check_ai_review(browser, base, loop_bin, tmp, vp, label, shots, failures):
     ctx.close()
 
 
+def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
+    """T-2532: the Review tab by topic: a heading per project, the highest total first, priority order inside, kept on reload."""
+    (tmp / 'topic').mkdir()
+    repo = make_fixture(loop_bin, tmp / 'topic', None)
+    for f in (repo / 'items').glob('[CR]-*'):      # only this check's reviews
+        loop(loop_bin, repo, 'close', f.name, '--reason', 'not in this check')
+    def post(title, imp, *more, pr=None):
+        link = ('--link', f'https://github.com/org/{pr}/pull/{abs(hash(title)) % 900 + 1}') if pr else ()
+        return loop(loop_bin, repo, 'post', 'review', title, '--from', 'LOOP', '--importance', imp, *link, *more).strip().split()[0]
+    solo = post('Alpha: the one high entry', 'high', pr='alpha')
+    ca = [post('CA #12: a low fix', 'low', pr='circulatory_autogen'), post('CA release: notes', 'med', pr='circulatory_autogen'),
+          post('Fix the solver', 'med', pr='circulatory_autogen')]
+    held = [post(f'Held #{n}: not ready', 'high', '--ai-review', 'being retested', pr='held') for n in (1, 2)]
+    ctx = browser.new_context(viewport=vp, has_touch=label == 'phone')
+    ctx.add_init_script("try { localStorage.setItem('loop.token','test-token');localStorage.setItem('loop.repo','me/loop'); } catch (e) {}")
+    ctx.route('https://api.github.com/**', fake_github(repo))
+    page = ctx.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + '#/list/review')
+    page.evaluate('window.LoopApp.route()')
+    page.locator(f'.card[data-id="{solo}"]').wait_for()
+    rows = lambda: page.locator('.cards > *').evaluate_all(
+        "els => els.map((e) => e.dataset.id || [...e.childNodes].map((n) => n.textContent).join(' '))")
+    by_priority = [solo, ca[1], ca[2], ca[0], *held]
+    check(page, rows() == by_priority, f'Topic view: priority order is the default {rows()}', failures)
+    page.locator('.switch.view button', has_text='By topic').click()
+    page.locator('.cards .topic').first.wait_for()
+    want = ['CA 3', ca[1], ca[2], ca[0], 'Alpha 1', solo, 'Held 2', *held]
+    check(page, rows() == want, f'Topic view: projects by total priority, entries in priority order {rows()}', failures)
+    check(page, page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'Topic view: no sideways scroll', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-topic-view.png')
+    page.reload()
+    page.locator('.cards .topic').first.wait_for()
+    check(page, rows() == want, f'Topic view: kept after a reload {rows()}', failures)
+    page.locator(f'.card[data-id="{ca[0]}"] .title').click()
+    page.wait_for_selector(f'.item-head .id >> text={ca[0]}')
+    check(page, solo in page.locator('a.next').first.inner_text(), 'Topic view: Next goes on to the next heading', failures)
+    page.goto(base + '#/list/question')
+    page.locator('.switch').first.wait_for()
+    check(page, page.locator('.switch.view, .cards .topic').count() == 0, 'Topic view: Questions has no topics', failures)
+    page.goto(base + '#/list/review')
+    page.locator('.switch.view button', has_text='By priority').click()
+    page.locator('.cards .topic').first.wait_for(state='detached')
+    check(page, rows() == by_priority, f'Topic view: back to priority order {rows()}', failures)
+    check(page, not errors, f'Topic view: no page errors {errors}', failures)
+    ctx.close()
+
+
 def png(w, h):
     """A blank w x h RGB PNG."""
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
@@ -2134,8 +2184,8 @@ def run(loop_bin, graph, shots):
                       f'answered questions move to the Questions history {page.locator("details.history > summary").inner_text()!r} {page.url.split("#")[-1]}', failures)
                 check(page, page.locator('.tabs a').count() == 3, 'three tabs (Permission, Questions, Review), history below', failures)
                 page.goto(base + '#/list/content')            # an old link lands on Review
-                page.wait_for_selector('.switch button >> text=In progress')
-                labels = page.locator('.switch button').all_inner_texts()
+                page.wait_for_selector('.switch.wrap button >> text=In progress')
+                labels = page.locator('.switch.wrap button').all_inner_texts()
                 check(page, [x.split(' (')[0] for x in labels] == ['Blocking', 'Soon blocking', 'In progress', 'Ready', 'PRs', 'Collab', 'All']
                       and page.locator('.tabs a.on').inner_text().startswith('Review'),
                       f'Review filters, and #/list/content opens Review {labels}', failures)
@@ -3524,6 +3574,7 @@ def run(loop_bin, graph, shots):
                 check_send_at_once(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_about(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_ai_review(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
+                check_topic_view(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_open_in_apps(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
                 check_figure_update(browser, base, loop_bin, tmp_l, vp, label, failures)
                 check_section_comments(browser, base, loop_bin, tmp_l, vp, label, shots, failures)
