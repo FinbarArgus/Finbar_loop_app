@@ -972,15 +972,15 @@
             : 'Nothing here.'));
     }
     const cards = (rows) => rows.map((it) => card(it, () => showList(tab, half, { local: true })));
-    const topics = tab === 'review' && byTopic();
+    const topics = byTopic(tab);
     if (topics) {
       topicGroups(shown).forEach(([name, rows]) => list.append(
         el('h3', { class: 'topic' }, name, el('span', { class: 'n' }, String(rows.length))), ...cards(rows)));
     } else list.append(...cards(shown));
-    const view = tab !== 'review' ? null : el('div', { class: 'switch view', role: 'group', 'aria-label': 'Order of the entries' },
+    const view = el('div', { class: 'switch view', role: 'group', 'aria-label': 'Order of the entries' },
       [['priority', 'By priority'], ['topic', 'By topic']].map(([v, text]) => el('button', {
         class: (v === 'topic') === topics ? 'on' : '', 'aria-pressed': String((v === 'topic') === topics),
-        onclick: () => { safeSet(VIEW_KEY, v); showList(tab, half, { local: true }); },
+        onclick: () => { safeSet(`loop.view.${tab}`, v); showList(tab, half, { local: true }); },
       }, text)));
     pairDrag(list);
     main().replaceChildren(tabs, halfTabs(tab, half, groups, laterGroups, sendingGroups), sw, view, list, historyBox(tab),
@@ -1076,11 +1076,11 @@
   const byRole = (a, b) => !!a.ai_review - !!b.ai_review
     || H.roleRank({ name: a.from && a.from.name }) - H.roleRank({ name: b.from && b.from.name });
 
-  // The Review tab's topic view: one heading per project, kept on this device. An entry's project is what its title
+  // A tab's topic view: one heading per project, chosen per tab and kept on this device. An entry's project is what its title
   // starts with ("CA #994: ..." is CA), or its PR's repo when the title names none. A name that starts with another
-  // one's words belongs to it ("CUFLynx release" to CUFLynx).
-  const VIEW_KEY = 'loop.view.review';
-  const byTopic = () => safeGet(VIEW_KEY) === 'topic';
+  // one's words belongs to it ("CUFLynx release" to CUFLynx). The names come from the review entries: a question whose title
+  // starts with anything else is under Other.
+  const byTopic = (tab) => safeGet(`loop.view.${tab}`) === 'topic';
   const NO_TOPIC = 'Other';
   const TOPIC_ALIAS = { 'circulatory autogen': 'ca', libcuflynx: 'ca', cam: 'physiome-modules' };
   const topicKey = (name) => { const k = name.replace(/[_\s]+/g, ' ').trim().toLowerCase(); return TOPIC_ALIAS[k] || k; };
@@ -1119,7 +1119,7 @@
   // The open items that pass `keep`, in board order, for Next.
   function boardOrder(keep) {
     const tabRows = (k) => index.items.filter((x) => sectionOf(x) === k && keep(x)).sort(byRole);
-    return SECTIONS.flatMap(([k]) => k === 'review' && byTopic() ? topicGroups(tabRows(k)).flatMap(([, g]) => g) : tabRows(k));
+    return SECTIONS.flatMap(([k]) => byTopic(k) ? topicGroups(tabRows(k)).flatMap(([, g]) => g) : tabRows(k));
   }
   function nextAfter(id) {
     const row = index.items.find((x) => x.id === id);

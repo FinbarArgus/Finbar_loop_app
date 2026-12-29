@@ -892,11 +892,13 @@ def check_ai_review(browser, base, loop_bin, tmp, vp, label, shots, failures):
 
 
 def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
-    """T-2532: the Review tab by topic: a heading per project, the highest total first, priority order inside, kept on reload."""
+    """T-2532: Review and Questions by topic: a heading per project, the highest total first, priority order inside, kept on reload."""
     (tmp / 'topic').mkdir()
     repo = make_fixture(loop_bin, tmp / 'topic', None)
-    for f in (repo / 'items').glob('[CR]-*'):      # only this check's reviews
+    for f in (repo / 'items').glob('[CQR]-*'):      # only this check's entries
         loop(loop_bin, repo, 'close', f.name, '--reason', 'not in this check')
+    asked = [loop(loop_bin, repo, 'post', 'question', t, '--from', 'LOOP', '--importance', i).strip().split()[0] for t, i in (
+        ('Alpha: which step?', 'high'), ('CA #7: which solver?', 'med'), ('Go on: with what?', 'med'), ('CA mesh: how fine?', 'med'))]
     def post(title, imp, *more, pr=None):
         link = ('--link', f'https://github.com/org/{pr}/pull/{abs(hash(title)) % 900 + 1}') if pr else ()
         return loop(loop_bin, repo, 'post', 'review', title, '--from', 'LOOP', '--importance', imp, *link, *more).strip().split()[0]
@@ -931,8 +933,17 @@ def check_topic_view(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.wait_for_selector(f'.item-head .id >> text={ca[0]}')
     check(page, solo in page.locator('a.next').first.inner_text(), 'Topic view: Next goes on to the next heading', failures)
     page.goto(base + '#/list/question')
-    page.locator('.switch').first.wait_for()
-    check(page, page.locator('.switch.view, .cards .topic').count() == 0, 'Topic view: Questions has no topics', failures)
+    page.locator(f'.card[data-id="{asked[0]}"]').wait_for()
+    check(page, rows() == asked, f'Topic view: Questions keeps its own order, by priority at first {rows()}', failures)
+    page.locator('.switch.view button', has_text='By topic').click()
+    page.locator('.cards .topic').first.wait_for()
+    want_q = ['CA 2', asked[1], asked[3], 'Alpha 1', asked[0], 'Other 1', asked[2]]
+    check(page, rows() == want_q, f'Topic view: questions by project, one with no known project under Other {rows()}', failures)
+    if shots:
+        page.screenshot(path=f'{shots}/{label}-topic-view-questions.png')
+    page.reload()
+    page.locator('.cards .topic').first.wait_for()
+    check(page, rows() == want_q, f'Topic view: Questions kept after a reload {rows()}', failures)
     page.goto(base + '#/list/review')
     page.locator('.switch.view button', has_text='By priority').click()
     page.locator('.cards .topic').first.wait_for(state='detached')
@@ -1000,6 +1011,20 @@ def check_next_filter(browser, base, loop_bin, tmp, vp, label, shots, failures):
     page.goto(base + f'#/item/{b}')
     shown(b)
     check(page, page.locator('.item-head .pos').inner_text().endswith('of 4'), 'Next: opened from a link, no filter applies', failures)
+    # Questions: its own filter and order, whatever Review's are.
+    q = [loop(loop_bin, repo, 'post', 'question', f'{t}: which one?', '--from', 's', '--importance', 'med',
+              *(('--blocking', '--holds-up', 'the run') if blocks else ())).strip().split()[0]
+         for t, blocks in (('Alpha', True), ('Beta', True), ('Alpha', False), ('Alpha', True))]
+    page.goto(base + '#/list/question')
+    page.locator('#refresh').click()
+    page.locator(f'.card[data-id="{q[3]}"]').wait_for()
+    page.locator('.switch.view button', has_text='By topic').click()
+    page.locator('.switch:not(.view) button', has_text='Blocking').first.click()
+    page.locator(f'.card[data-id="{q[2]}"]').wait_for(state='detached')
+    want = listed()
+    seen, pos = walk(want[0])
+    check(page, want == [q[0], q[3], q[1]] and seen[:3] == want and [x.split()[0] for x in pos[:3]] == ['1', '2', '3'],
+          f'Next, Questions by topic, Blocking: opens the listed questions in order {want} {seen} {pos}', failures)
     check(page, not errors, f'Next with a filter: no page errors {errors}', failures)
     ctx.close()
 
